@@ -62,7 +62,7 @@ export function Dialog({
     </div>
   )
 }
-function Pager({ count, page, move }: { count: number; page: number; move: (n: number) => void }) {
+export function Pager({ count, page, move }: { count: number; page: number; move: (n: number) => void }) {
   return (
     <footer className="pager">
       <span>

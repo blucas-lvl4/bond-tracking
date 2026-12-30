@@ -1,0 +1,69 @@
+.sample-transaction {
+  border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--line));
+  background: color-mix(in srgb, var(--tint) 38%, var(--panel));
+  border-radius: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.sample-transaction :is(.st-toggle, .st-summary, .st-projection div) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sample-transaction .st-toggle {
+  width: 100%;
+  padding: 13px 16px;
+  color: var(--accent);
+  border-radius: inherit;
+}
+.sample-transaction .st-toggle:hover {
+  background: var(--tint);
+}
+.sample-transaction .st-toggle .badge {
+  margin-left: auto;
+  background: var(--panel);
+}
+.sample-transaction .st-toggle[aria-expanded='true'] svg:last-child {
+  transform: rotate(180deg);
+}
+.sample-transaction .st-body {
+  padding: 2px 16px 16px;
+}
+.sample-transaction .st-summary {
+  color: var(--secondary);
+  font-size: 12px;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.sample-transaction .field strong {
+  color: var(--text);
+  font-size: 17px;
+}
+.sample-transaction .st-projection {
+  padding: 14px;
+  margin: 14px 0 9px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 13px;
+}
+.sample-transaction .st-projection b {
+  font-size: 19px;
+  margin-left: auto;
+  overflow-wrap: anywhere;
+}
+.sample-transaction .st-projection div + p {
+  margin-top: 6px;
+}
+.sample-transaction .st-projection p + div {
+  justify-content: space-between;
+  padding-top: 10px;
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  color: var(--secondary);
+  font-size: 12px;
+}
+.sample-transaction .st-body > small {
+  display: block;
+  line-height: 1.5;
+}

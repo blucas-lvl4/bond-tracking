@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
+  ArrowLeftRight,
   Bell,
   BookOpenText,
   Building2,
@@ -50,12 +51,18 @@ import { AuditLog, Dialog, Directory, Maintenance, useLogFilter } from './Direct
 import { Finance, Reports } from './Finance'
 import { BondPanel, Parties } from './Records'
 import { Imports } from './Imports'
+import { SampleMigration } from './SampleMigration'
 import { Phone } from './Phone'
 
 const nav = {
   Workspace: { Overview: LayoutDashboard, Bonds: FileBadge, Renewals: CalendarClock, 'Bond parties': Users },
   Finance: { Invoices: ReceiptText, Accounting: BookOpenText, Reports: ChartNoAxesCombined },
-  System: { 'Audit log': History, Maintenance: Settings2, Imports: FileInput },
+  System: {
+    'Migration progress': ArrowLeftRight,
+    'Audit log': History,
+    Maintenance: Settings2,
+    Imports: FileInput,
+  },
 } as const
 type Page =
   | 'Overview'
@@ -68,6 +75,7 @@ type Page =
   | 'Audit log'
   | 'Maintenance'
   | 'Imports'
+  | 'Migration progress'
 const pages = Object.values(nav).flatMap((group) => Object.keys(group)) as Page[]
 const route = () => location.hash.slice(1).replaceAll('-', ' ')
 const current = () => pages.find((p) => p.toLowerCase() === route()) || 'Overview'
@@ -325,6 +333,7 @@ function App() {
     openBond('new')
   }
   const canImport = data.staging && data.user.role === 'Administrator'
+  const sampleViewer = data.demo && !data.staging && data.user.role === 'Viewer'
   const ctx: Context = { data, save, log, openBond, office }
   const renewals = data.bonds.filter(
     (b) => (!office || b.office === office) && renewal(b, renewalWindow(data)),
@@ -359,6 +368,7 @@ function App() {
               <h3>{group}</h3>
               {(Object.entries(items) as [Page, LucideIcon][])
                 .filter(([p]) => p !== 'Imports' || canImport)
+                .filter(([p]) => p !== 'Migration progress' || sampleViewer)
                 .map(([p, Icon]) => (
                   <button
                     key={p}
@@ -466,7 +476,12 @@ function App() {
         <main>
           {error && <p className="danger">Refresh failed. {error}</p>}
           {page === 'Imports' && canImport && <Imports {...ctx} reload={load} />}
-          {(page === 'Overview' || (page === 'Imports' && !canImport)) && (
+          {page === 'Migration progress' && sampleViewer && (
+            <SampleMigration {...ctx} index={index} key={office} />
+          )}
+          {(page === 'Overview' ||
+            (page === 'Imports' && !canImport) ||
+            (page === 'Migration progress' && !sampleViewer)) && (
             <>
               <div className="page-head">
                 <div>
@@ -570,16 +585,48 @@ function App() {
               Press ⌘ K or Ctrl K to search across offices. Use the arrow keys and Enter to open a bond.
               Select a chart bar to see its records.
             </p>
-            <h3>Issue and renew</h3>
-            <p>
-              Start a new bond and link its principal. Issue an unissued bond or renew an open bond from its
-              record. Review the draft under Invoices before posting.
-            </p>
-            <h3>Test the softphone</h3>
-            <p>
-              Open Softphone to look up a number. A single matching bond opens automatically for an incoming
-              call. Multiple matches let you choose the right record.
-            </p>
+            {data.user.role !== 'Viewer' && (
+              <>
+                <h3>Issue and renew</h3>
+                <p>
+                  Start a new bond and link its principal. Issue an unissued bond or renew an open bond from
+                  its record. Review the draft under Invoices before posting.
+                </p>
+              </>
+            )}
+            {data.demo && (
+              <>
+                <h3>Review scanned files</h3>
+                <p>
+                  Open Files on a bond to inspect individual pages, download a PDF package or simulate an
+                  email. Use sample files only.
+                </p>
+                <h3>Try QuickBooks Online</h3>
+                <p>
+                  Open Invoices and connect the demo. Match a customer, sync a posted invoice, simulate
+                  sending it and reconcile a payment. The demo clears on refresh. No email or payment is sent.
+                </p>
+                {sampleViewer && (
+                  <>
+                    <h3>Trace imported records</h3>
+                    <p>
+                      Use Migration progress to check file and history counts by office, then open a sample
+                      bond to review its details. All counts here are fictional.
+                    </p>
+                  </>
+                )}
+              </>
+            )}
+            {!data.staging && (
+              <>
+                <h3>{data.demo ? 'Test the softphone' : 'Use the softphone'}</h3>
+                <p>
+                  {data.demo && 'Choose a sample caller in Softphone or simulate a call from Parties. '}A
+                  single matching bond opens automatically for an incoming call. Multiple matches let you
+                  choose the right record.
+                </p>
+              </>
+            )}
             <h3>Check changes</h3>
             <p>
               Open Audit log for actor, timestamp, source and field changes. Look under History for one bond.

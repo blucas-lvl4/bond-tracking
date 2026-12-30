@@ -3,6 +3,7 @@ import type { FormEvent, ReactNode } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import {
   ArrowUpRight,
+  BookOpen,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react'
 import type { Bond, Context, Entry, Invoice, Party } from './types'
 import { date, downloadCSV, iso } from './common'
+import { QuickBooks } from './QuickBooks'
 import './finance.css'
 
 const batches = ['Daily', 'Bi-monthly', 'Monthly', '120+ Daily', 'Email']
@@ -35,7 +37,7 @@ const sum = <T,>(rows: T[], get: (row: T) => number) => rows.reduce((n, r) => n 
 const byLatest = (a: { date: string }, b: { date: string }) => b.date.localeCompare(a.date)
 const byDue = (a: Bill, b: Bill) => a.invoice.due.localeCompare(b.invoice.due)
 
-type Bill = {
+export type Bill = {
   invoice: Invoice
   bond: Bond
   principal?: Party
@@ -718,6 +720,7 @@ function InvoiceDetail({
   edit,
   pay,
   print,
+  simulate,
 }: {
   ctx: Context
   bill: Bill
@@ -725,6 +728,7 @@ function InvoiceDetail({
   edit: () => void
   pay: () => void
   print: () => void
+  simulate?: () => void
 }) {
   const [busy, setBusy] = useState(false)
   const { invoice, bond, principal, recipient, entries, balance } = bill
@@ -835,6 +839,12 @@ function InvoiceDetail({
         )}
       </div>
       <footer className="dialog-foot">
+        {simulate && (
+          <button type="button" className="btn" onClick={simulate} disabled={busy}>
+            <BookOpen size={16} />
+            QuickBooks preview
+          </button>
+        )}
         {draft ? (
           canEdit &&
           !bond.flags.includes('No invoice') && (
@@ -885,6 +895,8 @@ function FinanceView(ctx: FinanceProps) {
   const { page, bondId, clearBond, data, openBond, log } = ctx
   const { bonds, bills, posted } = useBooks(ctx, bondId)
   const canEdit = data.user.role !== 'Viewer'
+  const sample = data.demo && !data.staging
+  const [quickBooks, setQuickBooks] = useState<string | null>(null)
   const accounting = page === 'Accounting'
   const { print, layout } = usePrint(log)
   const [query, setQuery] = useState('')
@@ -930,11 +942,12 @@ function FinanceView(ctx: FinanceProps) {
     .filter(Boolean)
     .join(' · ')
   useEffect(() => {
+    if (quickBooks !== null) return
     const timer = window.setTimeout(() => {
       void log('Viewed ' + page.toLowerCase(), view, bondId)
     }, 350)
     return () => window.clearTimeout(timer)
-  }, [page, view, query, bondId])
+  }, [page, view, query, bondId, quickBooks])
   useEffect(() => setOffset(0), [query, filter, period, batch, ctx.office])
   function detail(next: string) {
     setId(next)
@@ -999,6 +1012,26 @@ function FinanceView(ctx: FinanceProps) {
       <ArrowUpRight size={13} />
     </button>
   )
+  function simulate(bill?: Bill) {
+    setModal('')
+    setQuickBooks(bill?.invoice.id ?? '')
+    void log('Opened QuickBooks simulation', bill?.invoice.number || scope, bill?.bond.id || bondId)
+  }
+  if (sample && quickBooks !== null)
+    return (
+      <QuickBooks
+        key={ctx.office + '-' + ctx.data.user.id}
+        ctx={ctx}
+        bills={bills}
+        scope={scope}
+        initialId={quickBooks}
+        back={page}
+        close={() => {
+          setQuickBooks(null)
+          void log('Closed QuickBooks simulation', scope, bondId)
+        }}
+      />
+    )
   return (
     <div className="finance">
       <div className="page-head">
@@ -1017,6 +1050,13 @@ function FinanceView(ctx: FinanceProps) {
           )}
         </div>
         <div className="fin-actions">
+          {sample && (
+            <button className="btn qb-launch" onClick={() => simulate()}>
+              <BookOpen />
+              QuickBooks Online
+              <span>Demo</span>
+            </button>
+          )}
           {!accounting && (
             <button
               className="btn"
@@ -1209,7 +1249,9 @@ function FinanceView(ctx: FinanceProps) {
       <p className="muted">
         {accounting
           ? 'Negative amounts reduce the outstanding balance.'
-          : 'Invoices stay in Bond Services. QuickBooks Online and email delivery are not connected.'}
+          : sample
+            ? 'Use the QuickBooks Online demo to simulate invoice delivery and payments.'
+            : 'Invoices stay in Bond Services. QuickBooks Online and email delivery are not connected.'}
       </p>
       {modal === 'draft' && (
         <DraftForm ctx={ctx} bonds={bonds} existing={selected?.invoice} close={close} done={detail} />
@@ -1225,6 +1267,7 @@ function FinanceView(ctx: FinanceProps) {
           edit={() => start('draft', selected)}
           pay={() => start('entry', selected)}
           print={() => printInvoices([selected])}
+          simulate={sample ? () => simulate(selected) : undefined}
         />
       )}
       {layout}

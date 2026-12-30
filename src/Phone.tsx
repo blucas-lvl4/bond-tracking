@@ -2,6 +2,14 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
   ArrowUpRight,
+  ArrowDownLeft,
+  Clock3,
+  Delete,
+  Grip,
+  Pause,
+  Play,
+  PhoneOutgoing,
+  UserRound,
   Mic,
   MicOff,
   Minus,
@@ -13,6 +21,7 @@ import {
 } from 'lucide-react'
 import type { Session, Web } from 'sip.js'
 import type { Bond, Context, Data, Party } from './types'
+import { initials, money, date } from './common'
 import './phone.css'
 
 type Props = Context & { busy: boolean }
@@ -24,7 +33,35 @@ type Call = {
   selected?: string
   partyIds: string[]
   bondIds: string[]
+  outbound?: boolean
+  held?: boolean
 }
+type Recap = {
+  name: string
+  number: string
+  at: number
+  duration: string
+  bondId?: string
+  outcome: string
+  outbound: boolean
+}
+const destinations = ['Renewals', 'Accounting', 'Underwriting']
+const keypad = [
+  '1',
+  '2 ABC',
+  '3 DEF',
+  '4 GHI',
+  '5 JKL',
+  '6 MNO',
+  '7 PQRS',
+  '8 TUV',
+  '9 WXYZ',
+  '*',
+  '0 +',
+  '#',
+]
+const phoneViews = ['Incoming', 'Dial pad', 'Recent'] as const
+type PhoneView = (typeof phoneViews)[number]
 
 // US formatting and country code differences are harmless. Don't infer identity
 // from partial numbers, private caller IDs or international suffix matches.
@@ -84,6 +121,12 @@ export function Phone(props: Props) {
   const [visible, show] = useState(false)
   const [query, search] = useState('')
   const [call, setCall] = useState<Call>()
+  const [view, setView] = useState<PhoneView>('Incoming')
+  const [dial, setDial] = useState('')
+  const [recents, setRecents] = useState<Recap[]>([])
+  const [outcome, setOutcome] = useState('Completed')
+  const [transfer, setTransfer] = useState(false)
+  const [bondSearch, setBondSearch] = useState('')
   const [status, setStatus] = useState<'Offline' | 'Connecting' | 'Available'>('Offline')
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
@@ -96,7 +139,10 @@ export function Phone(props: Props) {
   const context = useRef(props)
   const live = useRef<Call | undefined>(undefined)
   const generation = useRef(0)
-  const samples = useMemo(() => findCallers(data, query), [data, query])
+  const samples = useMemo(
+    () => findCallers(data, query).map((p) => ({ ...p, count: matches(data, p.phone).bonds.length })),
+    [data, query],
+  )
 
   useEffect(() => {
     context.current = props
@@ -113,7 +159,7 @@ export function Phone(props: Props) {
   }, [call, visible])
   useEffect(() => {
     if (!data.demo || !visible || !query.trim()) return
-    const id = setTimeout(() => void context.current.log('Searched test callers', query.trim()), 500)
+    const id = setTimeout(() => void context.current.log('Searched test callers', 'Sample directory'), 500)
     return () => clearTimeout(id)
   }, [query, data.demo, visible])
   useEffect(
@@ -162,26 +208,51 @@ export function Phone(props: Props) {
   function audit(action: string, current: Call) {
     void context.current.log((current.session ? '' : 'Test · ') + action, current.number, current.selected)
   }
-  function incoming(number: string, session?: Session) {
+  function incoming(number: string, session?: Session, outbound = false, fromBond?: string) {
     const ctx = context.current
+    if (live.current || (!session && !ctx.data.demo)) return
     const { parties, bonds } = matches(ctx.data, number)
+    const linked = fromBond && bonds.some((b) => b.id === fromBond) ? fromBond : undefined
     const selected =
-      !ctx.busy && !formOpen() && parties.length === 1 && bonds.length === 1 ? bonds[0].id : undefined
+      linked ??
+      (!ctx.busy && !formOpen() && parties.length === 1 && bonds.length === 1 ? bonds[0].id : undefined)
     const current: Call = {
       session,
       number,
       muted: false,
+      outbound,
+      answeredAt: outbound ? Date.now() : undefined,
       selected,
       partyIds: parties.map((p) => p.id),
       bondIds: bonds.map((b) => b.id),
     }
     update(current)
+    setOutcome('Completed')
+    setTransfer(false)
+    setBondSearch('')
     setAudioBlocked(false)
     setError('')
     show(true)
-    audit('Incoming call', current)
-    if (selected) ctx.openBond(selected)
+    audit(outbound ? 'Started outbound call' : 'Incoming call', current)
+    if (selected && !linked) ctx.openBond(selected)
   }
+  // Click-to-call uses an existing demo party ID only. Never use the SIP manager in simulation.
+  useEffect(() => {
+    if (!data.demo) return
+    const clickToCall = (e: Event) => {
+      if (!(e instanceof CustomEvent)) return
+      const p = context.current.data.parties.find((p) => p.id === e.detail?.partyId)
+      if (!p || !normalized(p.phone)) return
+      if (live.current) {
+        show(true)
+        setError('End the current call before starting another.')
+        return
+      }
+      incoming(p.phone, undefined, true, e.detail.bondId)
+    }
+    window.addEventListener('sample-dial', clickToCall)
+    return () => window.removeEventListener('sample-dial', clickToCall)
+  }, [data.demo])
   function answered() {
     const current = live.current
     if (!current) return
@@ -197,11 +268,34 @@ export function Phone(props: Props) {
       setAudioBlocked(true)
     }
   }
-  function ended() {
-    if (live.current) audit(live.current.answeredAt ? 'Ended call' : 'Call unanswered', live.current)
+  function ended(disposition = outcome) {
+    const finished = live.current
+    if (finished?.session) audit(finished.answeredAt ? 'Ended call' : 'Call unanswered', finished)
+    if (finished && !finished.session && data.demo) {
+      const who = matches(data, finished.number).parties
+      const result = finished.answeredAt ? disposition : 'Declined'
+      const duration = finished.answeredAt ? elapsed(finished.answeredAt) : '0:00'
+      setRecents((items) =>
+        [
+          {
+            name: who.length === 1 ? who[0].name : who.length ? 'Shared line' : 'Unknown caller',
+            number: finished.number,
+            at: Date.now(),
+            duration,
+            bondId: finished.selected,
+            outcome: result,
+            outbound: !!finished.outbound,
+          },
+          ...items,
+        ].slice(0, 30),
+      )
+      audit('Ended call · ' + result + ' · ' + duration, finished)
+      setView('Recent')
+      setDial('')
+    }
     update()
     setSending(false)
-    show(false)
+    show(!!finished && !finished.session && data.demo)
     setError('')
     search('')
   }
@@ -354,8 +448,28 @@ export function Phone(props: Props) {
   const candidates = call ? matches(data, call.number) : undefined
   const parties = candidates?.parties.filter((p) => call?.partyIds.includes(p.id)) ?? []
   const bonds = candidates?.bonds.filter((b) => call?.bondIds.includes(b.id)) ?? []
-  const lineState = call ? (call.answeredAt ? 'In call' : 'Incoming call') : data.demo ? 'Test mode' : status
-  const Icon = call ? PhoneIncoming : Handset
+  const lineState = call
+    ? call.held
+      ? 'On hold'
+      : call.answeredAt
+        ? 'In call'
+        : 'Incoming call'
+    : data.demo
+      ? 'Simulation'
+      : status
+  const Icon = call ? (call.outbound ? PhoneOutgoing : PhoneIncoming) : Handset
+  const dialMatch = data.demo && normalized(dial) ? matches(data, dial).parties : []
+  const presentBonds = bonds.filter((b) =>
+    [b.number, b.caseNumber, b.office, b.type]
+      .join(' ')
+      .toLowerCase()
+      .includes(bondSearch.trim().toLowerCase()),
+  )
+  function switchView(tab: PhoneView) {
+    setView(tab)
+    setError('')
+    void log('Viewed simulated phone', tab)
+  }
   return (
     <>
       <button
@@ -372,7 +486,10 @@ export function Phone(props: Props) {
       >
         <Icon size={16} />
         <span>Softphone</span>
-        <i className={call ? 'calling' : status === 'Available' ? 'available' : ''} aria-hidden />
+        <i
+          className={call ? 'calling' : status === 'Available' || data.demo ? 'available' : ''}
+          aria-hidden
+        />
       </button>
       <audio ref={audio} autoPlay hidden />
       {call &&
@@ -386,7 +503,7 @@ export function Phone(props: Props) {
       {visible &&
         createPortal(
           <div
-            className={'phone-panel' + (busy && call ? ' phone-side' : '')}
+            className={'phone-panel' + (busy && (call || data.demo) ? ' phone-side' : '')}
             style={{ right }}
             ref={panel}
             role="dialog"
@@ -395,6 +512,7 @@ export function Phone(props: Props) {
             <div className="phone-row">
               <h3>
                 <Icon size={17} /> Softphone
+                {data.demo && <span className="phone-demo-tag">Simulation</span>}
               </h3>
               <button
                 className="icon-btn"
@@ -409,7 +527,7 @@ export function Phone(props: Props) {
               <>
                 <div className="phone-live" aria-live="polite">
                   <span>
-                    {!call.session ? 'Test · ' : ''}
+                    {!call.session ? (call.outbound ? 'Outbound · ' : 'Inbound · ') : ''}
                     {lineState}
                     {call.answeredAt && (
                       <>
@@ -425,7 +543,11 @@ export function Phone(props: Props) {
                         ? 'Shared number'
                         : 'Unknown caller'}
                   </b>
-                  {call.number !== 'Unknown caller' && <small>{call.number}</small>}
+                  {call.number !== 'Unknown caller' && (
+                    <small>
+                      {[parties.length === 1 ? parties[0].role : '', call.number].filter(Boolean).join(' · ')}
+                    </small>
+                  )}
                 </div>
                 <div className="phone-controls">
                   {!call.answeredAt ? (
@@ -438,11 +560,66 @@ export function Phone(props: Props) {
                       {call.muted ? 'Unmute' : 'Mute'}
                     </button>
                   )}
+                  {data.demo && call.answeredAt && (
+                    <button
+                      className="btn"
+                      onClick={() => {
+                        update({ ...call, held: !call.held })
+                        audit(call.held ? 'Resumed call' : 'Placed call on hold', call)
+                      }}
+                    >
+                      {call.held ? <Play size={15} /> : <Pause size={15} />}
+                      {call.held ? 'Resume' : 'Hold'}
+                    </button>
+                  )}
                   <button className="btn" disabled={sending} onClick={() => control('hangup')}>
                     <PhoneOff size={16} />
                     {call.answeredAt ? 'End call' : 'Decline'}
                   </button>
                 </div>
+                {data.demo && call.answeredAt && (
+                  <>
+                    <div className="phone-row phone-disposition">
+                      <select
+                        aria-label="Call outcome"
+                        value={outcome}
+                        onChange={(e) => setOutcome(e.target.value)}
+                      >
+                        {[
+                          'Completed',
+                          'Follow-up needed',
+                          'Renewal discussed',
+                          'Invoice question',
+                          'Left voicemail',
+                        ].map((item) => (
+                          <option key={item}>{item}</option>
+                        ))}
+                      </select>
+                      <button
+                        className="btn small"
+                        aria-expanded={transfer}
+                        onClick={() => setTransfer(!transfer)}
+                      >
+                        <ArrowUpRight size={15} />
+                        Transfer
+                      </button>
+                    </div>
+                    {transfer && (
+                      <div className="phone-transfer">
+                        <small>Simulate a handoff to</small>
+                        {destinations.map((team) => (
+                          <button
+                            key={team}
+                            className="btn small"
+                            onClick={() => ended('Transferred to ' + team)}
+                          >
+                            {team}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
                 {audioBlocked && (
                   <button className="btn small" onClick={enableAudio}>
                     Enable audio
@@ -456,53 +633,206 @@ export function Phone(props: Props) {
                 {busy && !call.selected && !!bonds.length && (
                   <p>Close the open form or record before selecting a bond.</p>
                 )}
+                {bonds.length > 3 && (
+                  <label className="phone-search">
+                    <Search size={15} />
+                    <input
+                      aria-label="Filter matching bonds"
+                      placeholder="Bond, case, office or type"
+                      value={bondSearch}
+                      onChange={(e) => setBondSearch(e.target.value)}
+                    />
+                  </label>
+                )}
                 <div className="phone-list">
-                  {bonds.map((b) => (
+                  {presentBonds.map((b) => (
                     <button key={b.id} disabled={busy} onClick={() => selectBond(b)}>
                       <span>
                         <strong>{b.number || b.caseNumber}</strong>
                         <small>
                           {b.type} · {b.office}
                         </small>
+                        {data.demo && (
+                          <small>
+                            {b.status} · {money(b.amount)}
+                            {b.anniversary ? ' · ' + date(b.anniversary) : ''}
+                          </small>
+                        )}
                       </span>
                       {call.selected === b.id ? <em>Selected</em> : <ArrowUpRight size={16} />}
                     </button>
                   ))}
+                  {bonds.length > 0 && !presentBonds.length && <p>No matching records.</p>}
                 </div>
               </>
             ) : data.demo ? (
               <>
-                <div className="phone-copy">
-                  <strong>Test an incoming call</strong>
-                  <p>Choose a caller to find their bonds. No call is placed.</p>
+                <div className="phone-mode">
+                  {phoneViews.map((v, i) => {
+                    const TabIcon = [PhoneIncoming, Grip, Clock3][i]
+                    return (
+                      <button type="button" key={v} aria-pressed={view === v} onClick={() => switchView(v)}>
+                        <TabIcon size={14} />
+                        {v}
+                      </button>
+                    )
+                  })}
                 </div>
-                <label className="phone-search">
-                  <Search size={16} />
-                  <input
-                    aria-label="Find test caller"
-                    autoFocus
-                    maxLength={160}
-                    placeholder="Search by name or number"
-                    value={query}
-                    onChange={(e) => search(e.target.value)}
-                  />
-                </label>
-                <div className="phone-list">
-                  {samples.map((p) => (
-                    <button key={p.id} onClick={() => incoming(p.phone)}>
-                      <span>
-                        <strong>{p.name}</strong>
-                        <small>
-                          {p.role} · {p.phone}
-                        </small>
-                      </span>
-                      <em>
-                        <PhoneIncoming size={14} /> Test call
-                      </em>
+                {view === 'Incoming' ? (
+                  <>
+                    <div className="phone-copy">
+                      <strong>Simulate an incoming call</strong>
+                      <p>Choose a caller. A single match opens their bond.</p>
+                    </div>
+                    <label className="phone-search">
+                      <Search size={16} />
+                      <input
+                        aria-label="Find test caller"
+                        autoFocus
+                        maxLength={160}
+                        placeholder="Search by name or number"
+                        value={query}
+                        onChange={(e) => search(e.target.value)}
+                      />
+                    </label>
+                    <div className="phone-list">
+                      {samples.map((p) => (
+                        <button key={p.id} onClick={() => incoming(p.phone)}>
+                          <i className="phone-face">{initials(p.name)}</i>
+                          <span>
+                            <strong>{p.name}</strong>
+                            <small>
+                              {p.role} · {p.phone}
+                            </small>
+                          </span>
+                          <em>
+                            <PhoneIncoming size={14} /> {p.count} {p.count === 1 ? 'bond' : 'bonds'}
+                          </em>
+                        </button>
+                      ))}
+                      {!samples.length && <p>No callers found. Try another name or number.</p>}
+                    </div>
+                    <button className="btn small" onClick={() => incoming('Unknown caller')}>
+                      <UserRound size={15} /> Simulate a private number
                     </button>
-                  ))}
-                  {!samples.length && <p>No callers found. Try another name or number.</p>}
-                </div>
+                  </>
+                ) : view === 'Dial pad' ? (
+                  <>
+                    <div className="phone-number">
+                      <input
+                        aria-label="Sample phone number"
+                        inputMode="tel"
+                        placeholder="Enter sample number"
+                        value={dial}
+                        maxLength={18}
+                        onChange={(e) => setDial(e.target.value.replace(/[^0-9()+.\-\s*#]/g, ''))}
+                      />
+                      <button
+                        className="icon-btn"
+                        disabled={!dial}
+                        aria-label="Delete last digit"
+                        onClick={() => setDial(dial.slice(0, -1))}
+                      >
+                        <Delete size={18} />
+                      </button>
+                    </div>
+                    <div className="phone-keypad">
+                      {keypad.map((label) => {
+                        const [digit, letters] = label.split(' ')
+                        return (
+                          <button
+                            aria-label={digit}
+                            key={digit}
+                            onClick={() => setDial((d) => (d.length < 18 ? d + digit : d))}
+                          >
+                            {digit}
+                            <small>{letters}</small>
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <button
+                      className="btn primary"
+                      disabled={!normalized(dial)}
+                      onClick={() => {
+                        const sample = dialMatch[0]?.phone
+                        incoming(sample || 'Unknown caller', undefined, true)
+                      }}
+                    >
+                      <PhoneOutgoing size={15} />
+                      Simulate call
+                    </button>
+                    {dialMatch.length ? (
+                      <p>
+                        {dialMatch[0].name} · {dialMatch[0].role}
+                      </p>
+                    ) : (
+                      <button
+                        className="phone-example"
+                        onClick={() => setDial(samples[0]?.phone || findCallers(data, '')[0]?.phone || '')}
+                      >
+                        Use a sample contact
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    {!recents.length ? (
+                      <div className="phone-live">
+                        <Clock3 size={23} />
+                        <strong>No calls yet</strong>
+                        <p>Simulate a call to see its outcome here.</p>
+                      </div>
+                    ) : (
+                      <div className="phone-list phone-history">
+                        {recents.map((r, i) => {
+                          const DirIcon = r.outbound ? PhoneOutgoing : ArrowDownLeft
+                          const linked = data.bonds.find((b) => b.id === r.bondId)
+                          return (
+                            <div key={r.at + '-' + i} className="phone-recap">
+                              <DirIcon size={16} />
+                              <div>
+                                <strong>{r.name}</strong>
+                                <small>
+                                  {r.outcome} · {r.duration}
+                                </small>
+                                <small>
+                                  {new Date(r.at).toLocaleTimeString('en-US', {
+                                    hour: 'numeric',
+                                    minute: '2-digit',
+                                  })}
+                                </small>
+                                {linked && (
+                                  <button
+                                    disabled={busy || formOpen()}
+                                    onClick={() => {
+                                      if (formOpen()) return
+                                      props.openBond(linked.id)
+                                      show(false)
+                                      void log('Opened record from simulated call', linked.number, linked.id)
+                                    }}
+                                  >
+                                    {linked.number || linked.caseNumber} <ArrowUpRight size={13} />
+                                  </button>
+                                )}
+                              </div>
+                              {normalized(r.number) && (
+                                <button
+                                  aria-label={'Simulate callback to ' + r.name}
+                                  title="Simulate callback"
+                                  onClick={() => incoming(r.number, undefined, true)}
+                                >
+                                  <Handset size={16} />
+                                </button>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </>
+                )}
+                <small className="phone-disclaimer">Simulation only · No microphone or external calls</small>
               </>
             ) : status === 'Offline' ? (
               <form onSubmit={connect} autoComplete="off">

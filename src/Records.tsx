@@ -8,6 +8,7 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardCopy,
@@ -25,6 +26,7 @@ import {
   Phone,
   Pin,
   Plus,
+  Printer,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -46,6 +48,9 @@ import {
   type Party,
 } from './types'
 import { hasValue } from './common'
+import { SampleFiles } from './SampleFiles'
+import { SampleTransaction } from './SampleTransaction'
+import { sampleDocumentCount } from './sampleDocuments'
 import './records.css'
 
 const links = [
@@ -293,13 +298,26 @@ function PartyCard({ party }: { party: Party }) {
     </div>
   )
 }
-function PartyContact({ party }: { party: Party }) {
+function PartyContact({ party, demo, bondId }: { party: Party; demo: boolean; bondId?: string }) {
   return (
     <div className="bs-contact">
       {party.phone && (
         <span>
           <Phone />
           {party.phone}
+          {demo && (
+            <button
+              type="button"
+              className="bs-link"
+              onClick={() =>
+                window.dispatchEvent(
+                  new CustomEvent('sample-dial', { detail: { partyId: party.id, bondId } }),
+                )
+              }
+            >
+              Simulate call
+            </button>
+          )}
         </span>
       )}
       {party.email && (
@@ -642,7 +660,7 @@ export function Parties(ctx: Context) {
           </div>
           <div className="bs-pad">
             <PartyCard party={selectedParty} />
-            <PartyContact party={selectedParty} />
+            <PartyContact party={selectedParty} demo={data.demo} />
             {firmContacts && (
               <Section title="Contacts with this firm name" icon={<Building2 />}>
                 {firmContacts.map((p) => (
@@ -1573,7 +1591,9 @@ function AttachmentList({ ctx, bondId }: { ctx: Context; bondId: string }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const files = ctx.data.documents.filter((d) => d.bondId === bondId).sort((a, b) => b.at.localeCompare(a.at))
+  const canUpload = canWrite(ctx)
   async function upload(file: File) {
+    if (!canUpload) return
     setError('')
     if (!file.size || file.size > 32 * 1024 * 1024) {
       setError('Choose a nonempty file up to 32 MiB.')
@@ -1597,10 +1617,10 @@ function AttachmentList({ ctx, bondId }: { ctx: Context; bondId: string }) {
   }
   return (
     <Section
-      title="Scanned files"
+      title={ctx.data.demo ? 'Local demo storage' : 'Scanned Files'}
       icon={<Paperclip />}
       action={
-        canWrite(ctx) && (
+        canUpload && (
           <button className="btn small" onClick={() => fileInput.current?.click()} disabled={busy}>
             <Upload size={15} />
             {busy ? 'Uploading…' : 'Upload file'}
@@ -1627,9 +1647,7 @@ function AttachmentList({ ctx, bondId }: { ctx: Context; bondId: string }) {
           {error}
         </p>
       )}
-      {!files.length && (
-        <Empty>No files attached.{canWrite(ctx) ? ' Upload a file up to 32 MiB.' : ''}</Empty>
-      )}
+      {!files.length && <Empty>No files attached.{canUpload ? ' Upload a file up to 32 MiB.' : ''}</Empty>}
       {files.map((file) => (
         <a
           key={file.id}
@@ -1717,6 +1735,65 @@ export function BondPanel(props: PanelProps) {
   )
 }
 
+function SampleActions({
+  opened,
+  commands,
+}: {
+  opened: () => void
+  commands: [string, ReactNode, () => void][]
+}) {
+  const menu = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    const dismiss = (e: PointerEvent) => {
+      if (menu.current && !menu.current.contains(e.target as Node)) menu.current.open = false
+    }
+    document.addEventListener('pointerdown', dismiss)
+    return () => document.removeEventListener('pointerdown', dismiss)
+  }, [])
+  const close = () => {
+    if (!menu.current) return
+    menu.current.open = false
+    menu.current.querySelector('summary')?.focus()
+  }
+  return (
+    <details
+      className="bs-actions"
+      ref={menu}
+      onToggle={(e) => {
+        if (e.currentTarget.open) opened()
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && menu.current?.open) {
+          e.preventDefault()
+          e.stopPropagation()
+          close()
+        }
+      }}
+      onBlur={(e) => {
+        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false
+      }}
+    >
+      <summary className="btn small">
+        Actions <ChevronDown />
+      </summary>
+      <div role="group" aria-label="Bond actions">
+        {commands.map(([label, icon, action]) => (
+          <button
+            key={label}
+            onClick={() => {
+              close()
+              action()
+            }}
+          >
+            {icon}
+            {label}
+          </button>
+        ))}
+      </div>
+    </details>
+  )
+}
+
 function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplicate: boolean) => void }) {
   const { data, billing, close, log } = ctx
   const [tab, setTab] = useState<Tab>('Overview')
@@ -1725,6 +1802,8 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
   const [contact, setContact] = useState<Party | null>(null)
   const [copy, setCopy] = useState('')
   const [pinning, setPinning] = useState(false)
+  const [emailRequested, setEmailRequested] = useState(false)
+  const [printing, setPrinting] = useState(false)
   const members = links.map(([field, role]) => ({ role, p: data.parties.find((p) => p.id === b[field]) }))
   const notes = data.notes
     .filter((n) => n.bondId === b.id)
@@ -1748,6 +1827,9 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
   const importedNotes = new Set(notes.map((n) => n.legacyIndex))
   const archivedOnly = source?.notes?.filter((_, i) => !importedNotes.has(i))
   const noteCount = notes.length + (archivedOnly?.length || 0)
+  const samples = data.demo && !data.staging ? sampleDocumentCount(b) : 0
+  const stored = data.demo && !canWrite(ctx) ? 0 : data.documents.filter((d) => d.bondId === b.id).length
+  const fileCount = samples + stored
   const canEdit = canWrite(ctx)
   const show = (t: Tab) => {
     setTab(t)
@@ -1776,6 +1858,74 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
     void log('Opened bond invoices', nameOf(b), b.id)
     billing(b.id)
   }
+  const sampleViewer = !!samples && data.user.role === 'Viewer'
+  function printStatement() {
+    void log('Previewed sample bond statement', nameOf(b), b.id)
+    setPrinting(true)
+  }
+  const statement = sampleViewer && printing && (
+    <div className="bs-statement">
+      <header>
+        <strong>Bond Services</strong>
+        <b>Sample statement · {date(today())}</b>
+      </header>
+      <h1>Bond {nameOf(b)}</h1>
+      <p>{[b.type, b.office, b.status].filter(Boolean).join(' · ')}</p>
+      <Details
+        rows={[
+          ['Principal', members[0].p?.name],
+          ['Obligee', members[1].p?.name],
+          ['Case number', b.caseNumber],
+          ['Court', b.court],
+          ['Surety', b.surety],
+          ['Bond amount', money(b.amount)],
+          ['Effective', date(b.effective)],
+          ['Anniversary', date(b.anniversary)],
+        ]}
+      />
+      <div className="bs-statement-totals">
+        <div>
+          Current due<strong>{money((outstanding - future) / 100)}</strong>
+        </div>
+        <div>
+          Future due<strong>{money(future / 100)}</strong>
+        </div>
+        <div>
+          Balance<strong>{money(outstanding / 100)}</strong>
+        </div>
+      </div>
+      <h3>Invoices</h3>
+      {bills.length ? (
+        <table>
+          <thead>
+            <tr>
+              <th>Invoice</th>
+              <th>Issued</th>
+              <th>Due</th>
+              <th>Status</th>
+              <th>Amount</th>
+              <th>Balance</th>
+            </tr>
+          </thead>
+          <tbody>
+            {bills.map(({ invoice, balance }) => (
+              <tr key={invoice.id}>
+                <td>{invoice.number}</td>
+                <td>{date(invoice.issued)}</td>
+                <td>{date(invoice.due)}</td>
+                <td>{invoice.status}</td>
+                <td>{money(invoice.amount)}</td>
+                <td>{invoice.status === 'Posted' ? money(balance / 100) : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p>No invoices for this bond.</p>
+      )}
+      <footer>Fictional record for demonstration only. Balances include posted invoices only.</footer>
+    </div>
+  )
   const noteList = (
     <Section
       title="Notes"
@@ -1857,8 +2007,46 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
           </div>
           <span className="muted">{[b.type, b.office].filter(Boolean).join(' · ')}</span>
         </div>
+        {sampleViewer && (
+          <SampleActions
+            opened={() => void log('Opened bond actions', nameOf(b), b.id)}
+            commands={[
+              ['Scanned Files', <Paperclip />, () => show('Files')],
+              [
+                'Email Files',
+                <Mail />,
+                () => {
+                  show('Files')
+                  setEmailRequested(true)
+                },
+              ],
+              ['Print statement', <Printer />, printStatement],
+              ['View invoices', <DollarSign />, viewLedger],
+              ['View history', <History />, () => show('History')],
+            ]}
+          />
+        )}
         <Close onClick={close} />
       </div>
+      {statement && (
+        <Layer label="Statement preview" close={() => setPrinting(false)}>
+          <div className="bs-top">
+            <h2>Statement preview</h2>
+            <button
+              className="btn primary small"
+              onClick={() => {
+                void log('Requested sample bond statement print', nameOf(b), b.id)
+                window.print()
+              }}
+            >
+              <Printer size={15} /> Print
+            </button>
+            <Close onClick={() => setPrinting(false)} />
+          </div>
+          <div className="bs-pad">{statement}</div>
+          {createPortal(<div className="fin-print">{statement}</div>, document.body)}
+        </Layer>
+      )}
       <div className="bs-tabs">
         {tabs
           .filter((t) => t !== 'Source' || source)
@@ -1866,6 +2054,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
             <button key={t} aria-current={tab === t ? 'page' : undefined} onClick={() => show(t)}>
               {t}
               {t === 'Notes' && noteCount > 0 && <span>{noteCount}</span>}
+              {t === 'Files' && fileCount > 0 && <span>{fileCount}</span>}
             </button>
           ))}
       </div>
@@ -1909,6 +2098,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                 <strong>{noPostedBalance ? '—' : money(outstanding / 100)}</strong>
               </button>
             </div>
+            <SampleTransaction ctx={ctx} bond={b} />
             <Section title="Bond information" icon={<ShieldCheck />}>
               <Details
                 rows={[
@@ -1991,7 +2181,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                 {p ? (
                   <>
                     <PartyCard party={p} />
-                    <PartyContact party={p} />
+                    <PartyContact party={p} demo={data.demo} bondId={b.id} />
                   </>
                 ) : (
                   <span className="muted">Not assigned</span>
@@ -2108,7 +2298,16 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
         {tab === 'Files' && (
           <>
             {source && <SourceFiles files={source.files} />}
-            <AttachmentList ctx={ctx} bondId={b.id} />
+            {!!samples && (
+              <SampleFiles
+                key={b.id}
+                ctx={ctx}
+                bond={b}
+                emailRequested={emailRequested}
+                onEmailReady={() => setEmailRequested(false)}
+              />
+            )}
+            {(!data.demo || canEdit) && <AttachmentList ctx={ctx} bondId={b.id} />}
           </>
         )}
         {tab === 'Source' && source && <SourceRecord source={source} />}

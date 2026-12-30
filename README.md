@@ -18,8 +18,11 @@ Open [Bond Services](http://127.0.0.1:4287). To select a different loopback port
 2. Press **⌘ K** or **Ctrl K** to find a bond by number, case, contact, invoice, check reference or note. Open **Bonds → Filters** for dates, court, surety, amount, balance and flags.
 3. Create an unissued bond, assign a principal, then issue it. Review party links, accounting, notes, scanned files and history. On an open bond, choose **Renew bond** to extend the anniversary. Review the generated draft in **Invoices**. A bond flagged **No invoice** skips the draft.
 4. Post a draft to the internal ledger. Use **Accounting** for cash receipts, split payments, adjustments and return premiums. Use **Reports** to preview, filter, print or export a report.
-5. Choose **Softphone** and select a simulated principal or attorney. A unique caller and bond open automatically. Multiple matches require selection. An active form takes priority.
-6. Under **Audit log**, open an event to inspect the user, time, source, affected record and any field changes. The **History** tab restricts the timeline to one bond.
+5. On the **Files** tab, preview scanned sample documents, download a combined package or simulate sending it. **QuickBooks Online Demo** in Invoices or Accounting lets you match a customer, sync a mock invoice, preview delivery and reconcile a payment.
+6. Choose **Softphone** and select a simulated principal or attorney. A unique caller and bond open automatically. Multiple matches require selection. An active form takes priority. Simulate outbound calls from a party or the dial pad.
+7. Under **Audit log**, open an event to inspect the user, time, source, affected record and any field changes. The **History** tab restricts the timeline to one bond.
+
+The [protected viewer walkthrough](docs/preview.md#sample-walkthrough) also covers sample migration tracking, printable bond statements and issue and renewal projections. The protected viewer has its own account, encrypted volume and read-only permissions.
 
 ## Storage and migration
 
@@ -57,6 +60,7 @@ The suite uses temporary databases, simulated S3 clients and synthetic migration
 | `tools/` | Local Dropbox inventory and import commands |
 | `tests/` | Node test suites |
 | `compose.yaml` | Demo on port 4287 |
+| `compose.preview.yaml` | Expiring HTTPS viewer for fictional records only |
 | `compose.staging.yaml` | Encrypted local staging and import review on port 4291 |
 | `compose.private.yaml` | Separate authenticated deployment on port 4288 |
 

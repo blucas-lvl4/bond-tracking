@@ -2,6 +2,15 @@
 
 This Compose project publishes fictional sample data through a TLS proxy. The Node service only has an internal network and its own encrypted volume. It has no access to local staging, the private deployment, the migration archive or any customer files. It requires a separate key and at least one expiring Viewer account. Signed-in users can inspect reports and simulated workflows. Only audit events can be written.
 
+## Sample walkthrough
+
+1. Choose **Migration progress**. Filter by office and review linked notes, invoices, ledger entries, renewals and generated PDF counts. Open a row to inspect that bond. These totals describe the fictional workspace only. Real counts remain under Imports on the encrypted staging host.
+2. On an open bond, expand **Preview renewal**. Adjust the anniversary and premium to see the projected draft, then choose **Actions → Print statement** to review the unchanged posted balance. On an unissued record, use **Preview bond issue**.
+3. Choose **Actions → Scanned Files**. Review a multipage copy, select documents and download a combined sample PDF. **Email Files** prepares a simulated message with those documents. Opening this shortcut with nothing selected includes the entire sample package. Local file previews stay on this device and are excluded from packages. Only use fictional test files.
+4. Under **Invoices** or **Accounting**, open **QuickBooks Online Demo**. Connect the demo, match a customer, sync a posted invoice, check duplicate detection, simulate email, inspect the outbox, simulate a payment and reconcile it. The working balances live in the current tab. Reloading the page clears the simulation.
+5. In **Softphone**, choose a principal with a single bond or an attorney with multiple matches. Try answering, muting, holding, selecting a record, transferring and calling back from **Recent**. Use **Parties → Simulate call** inside a bond to place a mock outbound call already linked to the record. These controls use no microphone or external phone service.
+6. Check **History** on the bond or **Audit log** across the workspace. The viewer records client-reported actions and server access under its signed-in identity. Refreshing the page does not erase audit entries. No email, phone call, payment or QuickBooks request leaves the simulation.
+
 ## Provision
 
 1. Use a dedicated host with Docker Compose, an approved DNS record and inbound TCP ports 80 and 443. Check existing web services before binding either port. Use an exact, validated hostname in `PREVIEW_HOST`. The proxy manages TLS using [Caddy automatic HTTPS](https://caddyserver.com/docs/automatic-https). For a temporary public IPv4 endpoint only, set the host to its verified address and `PREVIEW_TLS_MODE=shortlived_ip` to request the [short-lived ACME certificate profile](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability). Leave the mode unset for a DNS name. Never bypass certificate warnings.
