@@ -560,8 +560,9 @@ function App() {
           <div className="dialog-body help">
             {data.demo && (
               <p className="demo-note">
-                This is a local demo with fictional data and a shared administrator account. Only use sample
-                records.
+                {data.user.role === 'Viewer'
+                  ? 'This read-only preview uses fictional records. Your viewer access is temporary.'
+                  : 'This is a local demo with fictional data and a shared administrator account. Only use sample records.'}
               </p>
             )}
             <h3>Find a record</h3>

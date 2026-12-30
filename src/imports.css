@@ -128,6 +128,53 @@
   font-size: 13px;
   font-weight: 600;
 }
+.import-archive {
+  padding: 14px var(--inset) 18px;
+  border-top: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.import-archive > div {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 18px;
+}
+.import-archive > div + div {
+  margin-top: 10px;
+}
+.import-archive > div:last-child {
+  justify-content: flex-start;
+}
+.import-archive strong {
+  font-size: 21px;
+  letter-spacing: -0.03em;
+}
+.import-archive b {
+  color: var(--secondary);
+  margin-left: 3px;
+}
+.import-archive .import-warning b {
+  color: inherit;
+}
+.import-archive progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin: 8px 0 13px;
+  overflow: hidden;
+  border: none;
+  border-radius: 8px;
+  background: var(--line);
+  accent-color: var(--accent);
+}
+.import-archive progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.import-archive progress::-webkit-progress-value {
+  background: var(--accent);
+  border-radius: 8px;
+}
 .import-issues {
   list-style: none;
   margin: 0;

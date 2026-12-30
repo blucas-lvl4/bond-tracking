@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  Archive,
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
@@ -39,6 +40,23 @@ type Batch = {
   rolledBack: boolean
 }
 type Sheet = { name: string; headers: string[]; columns: string[]; rows: string[][] }
+type Migration = {
+  archives: {
+    label: string
+    expected: number
+    captured: number
+    remaining: number
+    nextOrdinal: number | null
+    notes: number
+    ledger: number
+    invoices: number
+    files: number
+    gaps: number
+    held: number
+    updatedAt: string
+  }[]
+  pilot: { bonds: number; referenced: number; verified: number }
+}
 
 const fields = {
   legacyId: 'Legacy ID',
@@ -339,6 +357,111 @@ function Review({ rows, result }: { rows: Row[]; result: Preview }) {
   )
 }
 
+const count = (n: number) => n.toLocaleString('en-US')
+
+function MigrationProgress({ revision, busy }: { revision: number; busy: boolean }) {
+  const [status, setStatus] = useState<Migration>()
+  const [failed, setFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    let active = true
+    setFailed(false)
+    setStatus(undefined)
+    request<Migration>('imports/progress')
+      .then((result) => {
+        if (active) setStatus(result)
+      })
+      .catch(() => {
+        if (active) setFailed(true)
+      })
+    return () => {
+      active = false
+    }
+  }, [revision, retry])
+  return (
+    <section className="panel" aria-label="QA migration progress">
+      <div className="import-bar">
+        <h2>
+          <Archive size={19} />
+          QA migration
+        </h2>
+        <button
+          className="icon-btn"
+          aria-label="Refresh migration progress"
+          title="Refresh migration progress"
+          disabled={busy || (!status && !failed)}
+          onClick={() => setRetry(retry + 1)}
+        >
+          <RefreshCw size={16} />
+        </button>
+      </div>
+      {!status ? (
+        <p role="status" className="muted">
+          {failed ? 'Could not load migration progress. Try refreshing.' : 'Checking migration progress…'}
+        </p>
+      ) : (
+        <>
+          {!status.archives.length && <p className="muted">No historical archive has been started.</p>}
+          {status.archives.map((a, i) => (
+            <article className="import-archive" key={i}>
+              <div>
+                <h3>{a.label}</h3>
+                <time className="muted" dateTime={a.updatedAt}>
+                  Updated {new Date(a.updatedAt).toLocaleString()}
+                </time>
+              </div>
+              <div>
+                <span>
+                  <strong>{count(a.captured)}</strong> of {count(a.expected)} historical records captured
+                </span>
+                <span className="muted">
+                  {count(a.remaining)} remaining
+                  {a.nextOrdinal !== null && ' · Next row ' + count(a.nextOrdinal)}
+                </span>
+              </div>
+              <progress aria-label={'Captured records for ' + a.label} max={a.expected} value={a.captured} />
+              <div className="muted">
+                <span>
+                  File references <b>{count(a.files)}</b>
+                </span>
+                <span>
+                  Note rows <b>{count(a.notes)}</b>
+                </span>
+                <span>
+                  Ledger rows <b>{count(a.ledger)}</b>
+                </span>
+                <span>
+                  Invoice rows <b>{count(a.invoices)}</b>
+                </span>
+                <span className={a.gaps ? 'import-warning' : ''}>
+                  Records with gaps <b>{count(a.gaps)}</b>
+                </span>
+                <span className={a.held ? 'import-warning' : ''}>
+                  Conflicts held <b>{count(a.held)}</b>
+                </span>
+              </div>
+            </article>
+          ))}
+          <div className="import-stats">
+            <strong>Operational QA pilot</strong>
+            <span>{bonds(status.pilot.bonds)}</span>
+            <span className={status.pilot.verified < status.pilot.referenced ? 'import-warning' : ''}>
+              {count(status.pilot.verified)} of {count(status.pilot.referenced)} referenced PDFs verified in
+              staging
+            </span>
+          </div>
+          {!!status.archives.length && (
+            <p className="muted">
+              Historical records may overlap the pilot. Archive row counts include supplied headers. File
+              references alone do not confirm that a PDF was stored.
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
 function ImportHistory({
   revision,
   busy,
@@ -519,6 +642,7 @@ export function Imports({ reload, log }: Context & { reload: () => Promise<void>
         </button>
       </header>
       <div className="imports">
+        {!preview && <MigrationProgress revision={revision} busy={busy} />}
         {success && (
           <p role="status" className="import-done">
             <CheckCircle2 size={18} />

@@ -27,13 +27,13 @@ function json(res, status, body) {
   res.end(JSON.stringify(body))
 }
 
-async function readJson(req) {
+async function readJson(req, limit = jsonLimit) {
   check(/^application\/json(?:\s*;.*)?$/i.test(req.headers['content-type'] ?? ''), 'Send JSON data.', 415)
   const chunks = []
   let size = 0
   for await (const chunk of req) {
     size += chunk.length
-    check(size <= jsonLimit, 'Request too large.', 413)
+    check(size <= limit, 'Request too large.', 413)
     chunks.push(chunk)
   }
   try {
@@ -81,13 +81,18 @@ export function app(store, authenticate, dist = 'dist') {
     res.setHeader(
       'Content-Security-Policy',
       "default-src 'self'; connect-src 'self'" +
-        (store.staging ? '' : ' wss:') +
+        (store.staging || store.preview ? '' : ' wss:') +
         "; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     )
     try {
       const url = new URL(req.url, 'http://localhost')
       route = url.pathname
       if (route === '/health' && req.method === 'GET') return json(res, 200, { ok: true })
+      if (store.preview) {
+        // The TLS proxy is the only peer allowed to reach the preview listener.
+        check(req.headers['x-forwarded-proto'] === 'https', 'HTTPS required.', 403)
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow')
+      }
       if (route.startsWith('/api/')) {
         const site = req.headers['sec-fetch-site']
         check(!site || site === 'same-origin' || site === 'none', 'Cross-origin request blocked.', 403)
@@ -97,10 +102,21 @@ export function app(store, authenticate, dist = 'dist') {
         const operator = stagingUser(store, req, res, route)
         if (!operator) return
         user = operator
-      } else user = (await authenticate(req.headers.authorization)) || anonymous
+      } else
+        user = (await authenticate(req.headers.authorization, req.headers['x-forwarded-for'])) || anonymous
       if (user === anonymous) {
         res.setHeader('WWW-Authenticate', 'Basic realm="Bond Services", charset="UTF-8"')
         throw new Problem('Sign in to Bond Services.', 401)
+      }
+      if (store.preview) {
+        check(user.role === 'Viewer' && store.demo && !store.staging, 'Preview access denied.', 403)
+        check(
+          route !== '/intake' &&
+            (!route.startsWith('/api/') ||
+              ['/api/data', '/api/recent', '/api/audit', '/api/action'].includes(route)),
+          'Unavailable in preview.',
+          403,
+        )
       }
       if (route === '/api/imports' || route.startsWith('/api/imports/')) {
         check(
@@ -110,6 +126,10 @@ export function app(store, authenticate, dist = 'dist') {
         )
         if (route === '/api/imports' && req.method === 'GET')
           return json(res, 200, imports.history(store, user))
+        if (route === '/api/imports/progress' && req.method === 'GET') {
+          const { migrationProgress } = await import('./progress.mjs')
+          return json(res, 200, migrationProgress(store, user))
+        }
         const op = route.split('/').at(-1)
         check(
           ['preview', 'apply', 'rollback'].includes(op) &&
@@ -122,11 +142,12 @@ export function app(store, authenticate, dist = 'dist') {
         return json(res, 200, imports[op](store, user, await readJson(req)))
       }
       if (route === '/api/action' && req.method === 'POST') {
-        const body = await readJson(req)
+        const body = await readJson(req, store.preview ? 32 * 1024 : jsonLimit)
         const candidate =
           body?.payload?.bondId || (['bond', 'issue', 'renew'].includes(body?.action) && body?.payload?.id)
         if (typeof candidate === 'string' && candidate.length < 128) bondId = candidate
         if (typeof body?.action === 'string' && /^[a-z]{1,32}$/.test(body.action)) attempted = body.action
+        if (store.preview) check(body?.action === 'log', 'Read-only preview.', 403)
         const id = await perform(store, user, body?.action, body?.payload)
         return json(res, 200, { id })
       }
@@ -188,7 +209,7 @@ export function app(store, authenticate, dist = 'dist') {
         if (status === 401) {
           if (store.staging) store.audit(anonymous, 'Rejected staging access', 'Bond Services')
           else if (req.headers.authorization) store.audit(anonymous, 'Failed sign-in', 'Bond Services')
-        } else {
+        } else if (!store.preview || user !== anonymous) {
           store.audit(user, 'Rejected ' + (attempted || 'request'), message, { bondId: bondId.slice(0, 128) })
         }
       } catch {

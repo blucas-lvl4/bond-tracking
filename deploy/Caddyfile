@@ -1,0 +1,44 @@
+{
+	admin off
+	default_sni {$PREVIEW_HOST}
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 30s
+			idle 60s
+		}
+	}
+}
+
+(shortlived_ip) {
+	tls {
+		issuer acme https://acme-v02.api.letsencrypt.org/directory {
+			profile shortlived
+		}
+	}
+}
+
+(standard) {
+	encode zstd gzip
+}
+
+https://{$PREVIEW_HOST} {
+	import {$PREVIEW_TLS_MODE:standard}
+	header {
+		-Server
+		Strict-Transport-Security "max-age=604800"
+		X-Robots-Tag "noindex, nofollow"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+	}
+	request_body {
+		max_size 32KB
+	}
+	@private path /health /intake /intake/* /api/import* /api/documents/*
+	respond @private 404
+	reverse_proxy app:3000 {
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Forwarded-Proto https
+		header_up -Forwarded
+		header_up -Cookie
+	}
+}

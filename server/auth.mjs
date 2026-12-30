@@ -14,12 +14,13 @@ export async function hashPassword(password) {
   return 'scrypt-v1:' + salt.toString('hex') + ':' + key.toString('hex')
 }
 
-export function authenticator(filename) {
+export function authenticator(filename, { preview = false, now = Date.now } = {}) {
+  if (preview) check(filename, 'Preview requires a user directory.')
   if (filename === undefined) return () => ({ id: 'demo', name: 'Avery Ellis', role: 'Administrator' })
   const users = JSON.parse(readFileSync(filename, 'utf8'))
   check(Array.isArray(users) && users.length, 'Provide a non-empty list of users.')
   const byId = new Map()
-  for (const { id, name, role, hash } of users) {
+  for (const { id, name, role, hash, expiresAt } of users) {
     check(
       typeof id === 'string' &&
         /^[a-zA-Z0-9_.@-]{1,128}$/.test(id) &&
@@ -30,8 +31,24 @@ export function authenticator(filename) {
         /^scrypt-v1:[0-9a-f]{32}:[0-9a-f]{128}$/.test(hash),
       'Check user ID, name, role and password hash.',
     )
+    let expiry = Infinity
+    if (preview || expiresAt !== undefined) {
+      expiry = Date.parse(expiresAt)
+      check(
+        typeof expiresAt === 'string' &&
+          Number.isFinite(expiry) &&
+          new Date(expiry).toISOString() === expiresAt &&
+          (!preview || (role === 'Viewer' && expiry <= now() + 30 * 86400000)),
+        'Check account expiration and preview permissions.',
+      )
+    }
     const [, salt, key] = hash.split(':')
-    byId.set(id, { user: { id, name, role }, salt: Buffer.from(salt, 'hex'), key: Buffer.from(key, 'hex') })
+    byId.set(id, {
+      user: { id, name, role },
+      expiry,
+      salt: Buffer.from(salt, 'hex'),
+      key: Buffer.from(key, 'hex'),
+    })
   }
 
   // Do not keep plaintext credentials. A process-local verifier avoids repeating
@@ -45,13 +62,14 @@ export function authenticator(filename) {
     if (separator < 1) return null
     const account = byId.get(plain.slice(0, separator))
     const digest = createHmac('sha256', secret).update(plain).digest()
-    if (account?.digest && timingSafeEqual(account.digest, digest)) return account.user
+    if (account?.digest && timingSafeEqual(account.digest, digest))
+      return now() < account.expiry ? account.user : null
     check(inFlight < 2, 'Server busy. Please try again.', 429)
     inFlight++
     try {
       const params = account ?? byId.values().next().value
       const key = await derive(plain.slice(separator + 1), params.salt, 64, cost)
-      if (!timingSafeEqual(key, params.key) || !account) return null
+      if (!timingSafeEqual(key, params.key) || !account || now() >= account.expiry) return null
       account.digest = digest
       return account.user
     } finally {

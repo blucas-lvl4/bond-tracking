@@ -23,7 +23,9 @@ Open [Bond Services](http://127.0.0.1:4287). To select a different loopback port
 
 ## Storage and migration
 
+- [Publish a temporary, password-protected sample preview](docs/preview.md)
 - [Stage a QA pilot and review imported history](docs/staging.md)
+- [Capture and reconcile a larger encrypted history archive](docs/archive.md)
 - [Encrypted storage, key management and authenticated deployment](docs/storage.md)
 - [Inventory a locally synced Dropbox tree and reconcile links](docs/mapping.md)
 - [Preview, copy, verify and resume a document import](docs/dropbox.md)

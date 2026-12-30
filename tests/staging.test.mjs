@@ -156,6 +156,7 @@ test('only a paired browser can load the private app, data, audit, attachments o
     '/api/audit',
     '/api/documents/sample',
     '/api/imports',
+    '/api/imports/progress',
     '/api/import-index',
   ])
     await call(path, 401)
@@ -195,6 +196,74 @@ test('only a paired browser can load the private app, data, audit, attachments o
     ),
   )
   assert.ok(!JSON.stringify([body, history]).includes(cookie.split('=')[1]))
+})
+
+test('only paired staging administrators can read separate archive and verified QA pilot counts', async (t) => {
+  const { initArchive, loadArchive } = await import('../server/archive.mjs')
+  const { pilotScans } = await import('../server/pilot-scans.mjs')
+  const { call, pair, store, dir } = await fixture(t)
+  const auth = await pair('reviewer')
+  const progress = async () => (await call('/api/imports/progress', 200, auth)).body
+  await call('/api/imports/progress', 405, { ...auth, body: {} })
+  assert.deepEqual(await progress(), { archives: [], pilot: { bonds: 0, referenced: 0, verified: 0 } })
+  const ref = '/Scans/TEST-001.pdf'
+  const { archiveId } = initArchive(store, 'Synthetic history', 4)
+  const capture = {
+    legacyId: 'fixture-001',
+    ordinal: 1,
+    number: 'TEST-001',
+    caseNumber: 'C-1',
+    fields: [{ label: 'Office', value: 'LA' }],
+    notes: [],
+    ledger: [['Amount'], ['42.00']],
+    invoices: [],
+    files: [ref],
+    gaps: ['Incomplete history'],
+  }
+  loadArchive(store, archiveId, [capture, { ...capture, number: 'TEST-OTHER' }])
+  const first = await progress()
+  assert.equal(first.archives.length, 1)
+  assert.equal(first.archives[0].expected, 4)
+  assert.equal(first.archives[0].captured, 1)
+  assert.equal(first.archives[0].remaining, 3)
+  assert.equal(first.archives[0].nextOrdinal, 2)
+  assert.equal(first.archives[0].gaps, 1)
+  assert.equal(first.archives[0].held, 1)
+  assert.equal(first.archives[0].files, 1)
+  assert.equal(first.archives[0].ledger, 2)
+  assert.equal(first.pilot.bonds, 0)
+  const payload = { ...batch, source: 'qa', rows: [{ ...batch.rows[0], files: [ref] }] }
+  const { token } = (await call('/api/imports/preview', 200, { ...auth, body: payload })).body
+  const { batchId } = (await call('/api/imports/apply', 200, { ...auth, body: { ...payload, token } })).body
+  const pending = await progress()
+  assert.deepEqual(pending.archives, first.archives)
+  assert.deepEqual(pending.pilot, { bonds: 1, referenced: 1, verified: 0 })
+
+  const root = join(dir, 'scans')
+  mkdirSync(join(root, 'Scans'), { recursive: true })
+  writeFileSync(join(root, ref), '%PDF-1.7\nSynthetic scan\n%%EOF\n')
+  await pilotScans(store, batchId, { root, apply: true })
+  const ready = await progress()
+  assert.deepEqual(ready.pilot, { bonds: 1, referenced: 1, verified: 1 })
+  assert.doesNotMatch(
+    JSON.stringify(ready),
+    /fixture-001|TEST-001|42\.00|\.pdf|archiveId|C-1|Incomplete history/,
+  )
+  const [doc] = store.data({}).documents
+  const actor = { id: 'system:pilot-scans', name: 'Scan verifier' }
+  store.audit(actor, 'Browser scan verification failed', ref, { bondId: doc.bondId })
+  store.audit(actor, 'Verified pilot scan', ref, {
+    source: 'client',
+    entity: 'document',
+    entityId: doc.id,
+    bondId: doc.bondId,
+  })
+  assert.equal((await progress()).pilot.verified, 0)
+  await pilotScans(store, batchId)
+  assert.equal((await progress()).pilot.verified, 1)
+  assert.ok(
+    store.history().some((e) => e.action === 'Viewed migration progress' && e.actorId === 'stage:reviewer'),
+  )
 })
 
 test('pending approvals expire after ten minutes and approved access expires after twelve hours', async (t) => {
@@ -284,6 +353,7 @@ for (const mode of ['demo', 'authenticated']) {
     assert.throws(() => review(store, 'open', []), { status: 403 })
     await call('/intake', 405, form(batch.rows))
     await call('/api/imports', 403)
+    await call('/api/imports/progress', 403)
     for (const op of ['preview', 'apply', 'rollback']) await call('/api/imports/' + op, 403, { body: batch })
     const { body } = await call('/api/data')
     assert.equal(body.staging, false)
