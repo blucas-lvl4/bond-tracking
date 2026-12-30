@@ -951,3 +951,17 @@ main {
   color: var(--accent);
   background: var(--tint);
 }
+.stage-tag {
+  padding: 5px 10px;
+  border: 1px solid #ca862366;
+  border-radius: 6px;
+  background: #edaa3717;
+  color: #e5a940;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+[data-theme='light'] .stage-tag {
+  color: #8d5400;
+}

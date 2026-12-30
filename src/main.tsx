@@ -11,6 +11,7 @@ import {
   CircleAlert,
   CircleHelp,
   Database,
+  FileInput,
   FileBadge,
   History,
   LayoutDashboard,
@@ -33,17 +34,28 @@ import '@fontsource/inter/latin-600.css'
 import '@fontsource/inter/latin-700.css'
 import './styles.css'
 import { offices, type Context, type Data, type Log, type Save } from './types'
-import { date, daysLeft, indexData, initials, renewal, request, type Index, type Segment } from './common'
+import {
+  date,
+  daysLeft,
+  indexData,
+  initials,
+  renewal,
+  renewalWindow,
+  request,
+  type Index,
+  type Segment,
+} from './common'
 import { Dashboard } from './Dashboard'
 import { AuditLog, Dialog, Directory, Maintenance, useLogFilter } from './Directory'
 import { Finance, Reports } from './Finance'
 import { BondPanel, Parties } from './Records'
+import { Imports } from './Imports'
 import { Phone } from './Phone'
 
 const nav = {
   Workspace: { Overview: LayoutDashboard, Bonds: FileBadge, Renewals: CalendarClock, 'Bond parties': Users },
   Finance: { Invoices: ReceiptText, Accounting: BookOpenText, Reports: ChartNoAxesCombined },
-  System: { 'Audit log': History, Maintenance: Settings2 },
+  System: { 'Audit log': History, Maintenance: Settings2, Imports: FileInput },
 } as const
 type Page =
   | 'Overview'
@@ -55,6 +67,7 @@ type Page =
   | 'Reports'
   | 'Audit log'
   | 'Maintenance'
+  | 'Imports'
 const pages = Object.values(nav).flatMap((group) => Object.keys(group)) as Page[]
 const route = () => location.hash.slice(1).replaceAll('-', ' ')
 const current = () => pages.find((p) => p.toLowerCase() === route()) || 'Overview'
@@ -83,7 +96,7 @@ function Finder({
   const text = q.toLowerCase().trim()
   const matches = alerts
     ? data.bonds
-        .filter((b) => renewal(b) && (!office || office === b.office))
+        .filter((b) => renewal(b, renewalWindow(data)) && (!office || office === b.office))
         .sort((a, b) => a.anniversary.localeCompare(b.anniversary))
     : data.bonds
         .filter((b) => text.split(/\s+/).every((t) => index.keywords.get(b.id)?.includes(t)))
@@ -124,7 +137,7 @@ function Finder({
         )}
         <p className="muted">
           {alerts
-            ? matches.length + ' renewals due within 30 days, including overdue'
+            ? matches.length + ' renewals due within ' + renewalWindow(data) + ' days, including overdue'
             : text
               ? matches.length + (matches.length === 1 ? ' matching bond' : ' matching bonds')
               : 'Recently updated bonds'}
@@ -311,8 +324,11 @@ function App() {
   function newBond() {
     openBond('new')
   }
+  const canImport = data.staging && data.user.role === 'Administrator'
   const ctx: Context = { data, save, log, openBond, office }
-  const renewals = data.bonds.filter((b) => (!office || b.office === office) && renewal(b))
+  const renewals = data.bonds.filter(
+    (b) => (!office || b.office === office) && renewal(b, renewalWindow(data)),
+  )
   const officePicker = (
     <label className="office">
       <Building2 size={16} />
@@ -341,19 +357,21 @@ function App() {
           {Object.entries(nav).map(([group, items]) => (
             <div key={group} className="nav-block">
               <h3>{group}</h3>
-              {(Object.entries(items) as [Page, LucideIcon][]).map(([p, Icon]) => (
-                <button
-                  key={p}
-                  title={p}
-                  aria-label={p}
-                  aria-current={p === page ? 'page' : undefined}
-                  onClick={() => navigate(p)}
-                >
-                  <Icon />
-                  <span>{p}</span>
-                  {p === 'Renewals' && renewals.length > 0 && <small>{renewals.length}</small>}
-                </button>
-              ))}
+              {(Object.entries(items) as [Page, LucideIcon][])
+                .filter(([p]) => p !== 'Imports' || canImport)
+                .map(([p, Icon]) => (
+                  <button
+                    key={p}
+                    title={p}
+                    aria-label={p}
+                    aria-current={p === page ? 'page' : undefined}
+                    onClick={() => navigate(p)}
+                  >
+                    <Icon />
+                    <span>{p}</span>
+                    {p === 'Renewals' && renewals.length > 0 && <small>{renewals.length}</small>}
+                  </button>
+                ))}
             </div>
           ))}
         </nav>
@@ -362,6 +380,20 @@ function App() {
             <CircleHelp size={17} />
             <span>Help & shortcuts</span>
           </button>
+          {data.staging && (
+            <button
+              className="side-help"
+              title="Sign out of staging"
+              onClick={async () => {
+                const response = await fetch('/api/signout', { method: 'POST' })
+                if (response.ok || response.status === 401) location.replace('/')
+                else tell({ text: 'Unable to sign out.', error: true })
+              }}
+            >
+              <X size={17} />
+              <span>Sign out of staging</span>
+            </button>
+          )}
           <div className="account">
             <span className="avatar">{initials(data.user.name)}</span>
             <div>
@@ -392,8 +424,14 @@ function App() {
             <kbd>⌘ K</kbd>
           </button>
           <div className="utilities">
-            {page !== 'Overview' && !['Maintenance', 'Audit log'].includes(page) && officePicker}
-            <Phone {...ctx} busy={!!bond || !!dialog} />
+            {page !== 'Overview' && !['Maintenance', 'Audit log', 'Imports'].includes(page) && officePicker}
+            {data.staging ? (
+              <span className="stage-tag" title="Isolated workspace · No outbound calling or billing">
+                Staging
+              </span>
+            ) : (
+              <Phone {...ctx} busy={!!bond || !!dialog} />
+            )}
             <span className="divider" />
             <button
               className="icon-btn refresh"
@@ -427,7 +465,8 @@ function App() {
         </header>
         <main>
           {error && <p className="danger">Refresh failed. {error}</p>}
-          {page === 'Overview' && (
+          {page === 'Imports' && canImport && <Imports {...ctx} reload={load} />}
+          {(page === 'Overview' || (page === 'Imports' && !canImport)) && (
             <>
               <div className="page-head">
                 <div>

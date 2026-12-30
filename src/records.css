@@ -535,6 +535,72 @@
   padding: 10px;
   font-size: 12px;
 }
+.bs-source-summary {
+  display: flex;
+  align-items: center;
+  gap: 9px 12px;
+  flex-wrap: wrap;
+}
+.bs-source-summary > svg {
+  color: var(--accent);
+}
+.bs-source-summary div {
+  flex: 1 1 205px;
+  overflow-wrap: anywhere;
+}
+.bs-source-summary p {
+  margin: 2px 0 0;
+  color: var(--muted);
+}
+.bs-source-party,
+.bs-paths {
+  background: var(--soft);
+  padding: 14px 16px;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.bs-source-party small {
+  margin-left: 10px;
+}
+.bs-paths {
+  list-style: none;
+}
+.bs-paths li {
+  display: flex;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+.bs-paths svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--muted);
+}
+.bs-paths li + li {
+  padding-top: 10px;
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.bs-source-table {
+  max-height: 50vh;
+  font-variant-numeric: tabular-nums;
+}
+.bs-source-table table {
+  min-width: 100%;
+  width: max-content;
+}
+.bs-source-table th {
+  position: sticky;
+  top: 0;
+  background: var(--soft);
+}
+.bs-source-table td {
+  max-width: 36ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
 .bs-directory.panel {
   padding: 0;
   overflow: hidden;

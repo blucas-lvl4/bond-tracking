@@ -27,7 +27,11 @@ export const initials = (text: string) =>
     .join('')
     .toUpperCase()
 export const active = (b: Bond) => b.status === 'Open'
-export const renewal = (b: Bond) => active(b) && daysLeft(b.anniversary) <= 30
+export const renewalWindow = (data: Data) => (data.staging ? 90 : 30)
+export const renewal = (b: Bond, windowDays: number) => active(b) && daysLeft(b.anniversary) <= windowDays
+export function hasValue(b: Bond, field: 'amount' | 'premium' | 'suretyPercent'): boolean {
+  return b[field] != null && (!b.legacy || b[field] !== 0 || String(b.legacy[field] ?? '').trim() !== '')
+}
 export function indexData(data: Data) {
   const parties = new Map(data.parties.map((p) => [p.id, p]))
   const bonds = new Map(data.bonds.map((b) => [b.id, b]))
@@ -60,6 +64,13 @@ export function indexData(data: Data) {
         b.description,
         b.dayFile,
         b.mailTo,
+        b.legacy?.legacyId,
+        b.legacy?.scenario,
+        ...(b.legacy?.notes ?? []).map((n) => n.text),
+        ...(b.legacy?.files ?? []),
+        ...(b.legacy?.parties ?? []).flatMap((p) => Object.values(p)),
+        ...(b.legacy?.invoices ?? []).flat(),
+        ...(b.legacy?.ledger ?? []).flat(),
         ...people.flatMap((p) => [
           p?.name,
           p?.email,

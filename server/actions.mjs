@@ -78,7 +78,7 @@ function money(value, label, signed = false) {
 function uniqueCode(store, old, row) {
   const duplicate = store.db
     .prepare(
-      `SELECT 1 FROM records
+      `SELECT 1 FROM active_records
     WHERE kind='reference' AND id!=? AND body->>'kind'=?
     AND (upper(body->>'name')=upper(?) OR (upper(body->>'code')=upper(?) AND ?!=''))`,
     )
@@ -87,7 +87,7 @@ function uniqueCode(store, old, row) {
   if (old && (old.name !== row.name || old.kind !== row.kind || old.category !== row.category)) {
     const key = { 'Bond type': 'type', Surety: 'surety', Court: 'court' }[old.kind]
     const linked = store.db
-      .prepare("SELECT 1 FROM records WHERE kind='bond' AND body->>?=?")
+      .prepare("SELECT 1 FROM active_records WHERE kind='bond' AND body->>?=?")
       .get(key, old.name)
     check(!linked, 'This record is in use. Its name and classification cannot change.', 409)
   }
@@ -107,8 +107,10 @@ function nextVersion(old) {
 }
 
 function numberForInvoice(store) {
-  let next = store.db.prepare("SELECT count(*) AS n FROM records WHERE kind='invoice'").get().n + 10001
-  const used = store.db.prepare("SELECT 1 FROM records WHERE kind='invoice' AND upper(body->>'number')=?")
+  let next = store.db.prepare("SELECT count(*) AS n FROM active_records WHERE kind='invoice'").get().n + 10001
+  const used = store.db.prepare(
+    "SELECT 1 FROM active_records WHERE kind='invoice' AND upper(body->>'number')=?",
+  )
   while (used.get('INV-' + next)) next++
   return 'INV-' + next
 }
@@ -118,6 +120,7 @@ function record(store, user, kind, input) {
   check(Object.hasOwn(fields, kind), 'Unknown action.')
   const old = input.id ? store.read(kind, input.id) : null
   const row = { id: old?.id ?? randomUUID() }
+  if (old?.legacyIndex !== undefined) row.legacyIndex = old.legacyIndex
   for (const key of fields[kind].split(' ')) {
     const max = key === 'text' ? 20000 : key === 'description' ? 4000 : 500
     row[key] = string(input[key] ?? '', key, max)
@@ -128,6 +131,7 @@ function record(store, user, kind, input) {
   switch (kind) {
     case 'bond': {
       if (old) currentVersion(old, input)
+      if (old?.legacy) row.legacy = old.legacy
       if (row.status !== 'Unissued') required(row.number, 'Bond number')
       required(row.caseNumber, 'Case number')
       required(row.type, 'Bond type')
@@ -164,7 +168,7 @@ function record(store, user, kind, input) {
       if (old && old.role !== row.role) {
         const linked = store.db
           .prepare(
-            `SELECT 1 FROM records WHERE kind='bond' AND ?
+            `SELECT 1 FROM active_records WHERE kind='bond' AND ?
           IN (body->>'principal',body->>'obligee',body->>'attorney',body->>'paralegal',body->>'subagent')`,
           )
           .get(old.id)
@@ -231,7 +235,9 @@ function record(store, user, kind, input) {
       required(row.amount, 'A nonzero amount')
       date(row.date, 'posting')
       date(row.depositDate, 'deposit', true)
-      const prior = store.db.prepare(`SELECT body FROM records WHERE kind='entry' AND body->>'invoiceId'=?`)
+      const prior = store.db.prepare(
+        `SELECT body FROM active_records WHERE kind='entry' AND body->>'invoiceId'=?`,
+      )
       let remaining = cents(invoice.amount)
       for (const item of prior.iterate(invoice.id)) {
         const entry = JSON.parse(item.body)
@@ -331,7 +337,7 @@ async function upload(store, user, input) {
     at: new Date().toISOString(),
   }
   const duplicate = store.db.prepare(
-    "SELECT 1 FROM records WHERE kind='document' AND body->>'bondId'=? AND body->>'sha256'=?",
+    "SELECT 1 FROM active_records WHERE kind='document' AND body->>'bondId'=? AND body->>'sha256'=?",
   )
   const ensureNew = () =>
     check(!duplicate.get(bondId, sha256), 'This file is already stored on the bond.', 409)

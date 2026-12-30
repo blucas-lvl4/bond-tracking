@@ -12,7 +12,19 @@ import {
   X,
 } from 'lucide-react'
 import { classes, statuses, type Audit, type Bond, type Context, type Reference } from './types'
-import { active, daysLeft, date, downloadCSV, iso, money, request, type Index, type Segment } from './common'
+import {
+  active,
+  daysLeft,
+  date,
+  downloadCSV,
+  hasValue,
+  iso,
+  money,
+  request,
+  renewalWindow,
+  type Index,
+  type Segment,
+} from './common'
 import './directory.css'
 
 export function Dialog({
@@ -89,6 +101,7 @@ type DirectoryProps = Context & {
   clearSegment: () => void
   newBond: () => void
 }
+const scenarioOf = (b: Bond) => (b.legacy ? b.legacy.scenario || 'Imported' : '')
 export function Directory({
   data,
   office,
@@ -105,7 +118,7 @@ export function Directory({
     [page, setPage] = useState(0)
   const [sort, order] = useState<keyof Bond>(renewals ? 'anniversary' : 'updatedAt'),
     [dir, setDir] = useState(renewals ? 1 : -1)
-  const [term, changeTerm] = useState(30)
+  const [term, changeTerm] = useState<number>(renewalWindow(data))
   const update = (field: string, v: string) => {
     set({ ...filter, [field]: v })
     setPage(0)
@@ -125,6 +138,7 @@ export function Directory({
     </select>
   )
   const keys = Object.keys(filter).filter((k) => filter[k])
+  const scenarios = [...new Set(data.bonds.map(scenarioOf).filter(Boolean))].sort()
   useLogFilter(
     log,
     'Filtered ' + (renewals ? 'renewals' : 'bonds'),
@@ -141,7 +155,7 @@ export function Directory({
           (term === -1 ? daysLeft(b.anniversary) >= 0 : daysLeft(b.anniversary) > term))
       )
         return false
-      const bal = index.balance.get(b.id) || 0
+      const bal = index.balance.get(b.id) ?? (b.legacy ? undefined : 0)
       return keys.every((k) => {
         const v = filter[k]
         if (k === 'query')
@@ -152,18 +166,21 @@ export function Directory({
             .every((s) => index.keywords.get(b.id)?.includes(s))
         if (k === 'from' || k === 'to') {
           const day = b[(filter.when || 'issued') as keyof Bond]
-          return !!day && (k === 'from' ? day >= v : day <= v)
+          return typeof day === 'string' && !!day && (k === 'from' ? day >= v : day <= v)
         }
         if (k === 'when') return true
         if (k === 'flag') return b.flags.includes(v)
-        if (k === 'min') return b.amount >= Number(v)
-        if (k === 'max') return b.amount <= Number(v)
-        if (k === 'balance') return v === 'Amount due' ? bal > 0 : v === 'Credit' ? bal < 0 : bal === 0
+        if (k === 'scenario') return scenarioOf(b) === v
+        if (k === 'min') return hasValue(b, 'amount') && b.amount >= Number(v)
+        if (k === 'max') return hasValue(b, 'amount') && b.amount <= Number(v)
+        if (k === 'balance')
+          return bal !== undefined && (v === 'Amount due' ? bal > 0 : v === 'Credit' ? bal < 0 : bal === 0)
         return b[k as keyof Bond] === v
       })
     })
     .sort((a, b) => dir * String(a[sort]).localeCompare(String(b[sort]), 'en', { numeric: true }))
   const pageNo = Math.min(page, Math.max(0, Math.ceil(rows.length / 20) - 1))
+  const valued = rows.filter((b) => hasValue(b, 'amount'))
   const principal = (b: Bond) => index.parties.get(b.principal)?.name || '—'
   const column = (name: string, field: keyof Bond) => (
     <th>
@@ -207,10 +224,10 @@ export function Directory({
         b.category,
         b.type,
         b.surety,
-        b.amount,
-        b.premium,
+        hasValue(b, 'amount') ? b.amount : '',
+        hasValue(b, 'premium') ? b.premium : '',
         b.anniversary,
-        index.balance.get(b.id) || 0,
+        index.balance.get(b.id) ?? (b.legacy ? '' : 0),
       ]),
     ])
   }
@@ -221,7 +238,10 @@ export function Directory({
           <h1>{renewals ? 'Renewals' : 'Bonds'}</h1>
           <p className="muted">
             {rows.length.toLocaleString()} {rows.length === 1 ? 'record' : 'records'} ·{' '}
-            {money(rows.reduce((a, b) => a + b.amount, 0))} in bond value
+            {valued.length || !rows.length
+              ? money(valued.reduce((a, b) => a + b.amount, 0)) +
+                (valued.length === rows.length ? ' in bond value' : ' in known bond value')
+              : 'Bond value unknown'}
           </p>
         </div>
         <div className="actions">
@@ -266,13 +286,16 @@ export function Directory({
             <Search />
             <input
               type="search"
-              placeholder="Bond, case, invoice, party, notes…"
+              placeholder={
+                scenarios.length ? 'Bond, source ID, scenario, party…' : 'Bond, case, invoice, party, notes…'
+              }
               value={filter.query || ''}
               onChange={(e) => update('query', e.target.value)}
             />
           </label>
           {!renewals && select('status', 'All statuses', statuses)}
           {select('category', 'All classes', classes)}
+          {scenarios.length > 0 && select('scenario', 'All scenarios', scenarios)}
           <button
             className={'btn ' + (more ? 'chosen' : '')}
             aria-expanded={more}
@@ -303,14 +326,17 @@ export function Directory({
             {select('underwriter', 'All underwriters', list('underwriter'))}
             {select('balance', 'Any balance', ['Amount due', 'Zero balance', 'Credit'])}
             {select('flag', 'All flags', [
-              'Qualified',
-              'Collateral',
-              'JC',
-              'In claim',
-              'Up front',
-              'No invoice',
-              'No credit',
-              'NNP',
+              ...new Set([
+                'Qualified',
+                'Collateral',
+                'JC',
+                'In claim',
+                'Up front',
+                'No invoice',
+                'No credit',
+                'NNP',
+                ...data.bonds.flatMap((b) => b.flags),
+              ]),
             ])}
             <label className="field">
               Date field
@@ -361,6 +387,7 @@ export function Directory({
                   <td>
                     <button className="id-text">{b.number || 'Unassigned'}</button>
                     <small>{b.caseNumber}</small>
+                    {b.legacy && <small className="import-scenario">{scenarioOf(b)}</small>}
                   </td>
                   <td>
                     {principal(b)}
@@ -380,8 +407,8 @@ export function Directory({
                     {b.category}
                     <small>{b.type}</small>
                   </td>
-                  <td>{money(b.amount)}</td>
-                  <td>{money(b.premium)}</td>
+                  <td>{hasValue(b, 'amount') ? money(b.amount) : 'Unknown'}</td>
+                  <td>{hasValue(b, 'premium') ? money(b.premium) : 'Unknown'}</td>
                   <td>
                     {date(b.anniversary)}
                     {renewals && (

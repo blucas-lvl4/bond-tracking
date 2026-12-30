@@ -23,6 +23,7 @@ Open [Bond Services](http://127.0.0.1:4287). To select a different loopback port
 
 ## Storage and migration
 
+- [Stage a QA pilot and review imported history](docs/staging.md)
 - [Encrypted storage, key management and authenticated deployment](docs/storage.md)
 - [Inventory a locally synced Dropbox tree and reconcile links](docs/mapping.md)
 - [Preview, copy, verify and resume a document import](docs/dropbox.md)
@@ -54,6 +55,7 @@ The suite uses temporary databases, simulated S3 clients and synthetic migration
 | `tools/` | Local Dropbox inventory and import commands |
 | `tests/` | Node test suites |
 | `compose.yaml` | Demo on port 4287 |
+| `compose.staging.yaml` | Encrypted local staging and import review on port 4291 |
 | `compose.private.yaml` | Separate authenticated deployment on port 4288 |
 
 No existing customer data, storage credentials, PBX credentials or accounting tokens are included.

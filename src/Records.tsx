@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  Archive,
   ArrowRight,
   ArrowUpRight,
   Building2,
@@ -40,9 +41,11 @@ import {
   type Audit,
   type Bond,
   type Context,
+  type Legacy,
   type Note,
   type Party,
 } from './types'
+import { hasValue } from './common'
 import './records.css'
 
 const links = [
@@ -56,7 +59,7 @@ type LinkField = (typeof links)[number][0]
 const flags = ['Qualified', 'Collateral', 'JC', 'In claim', 'Up front', 'No invoice', 'No credit', 'NNP']
 const recipients = ['Principal', 'Attorney', 'Obligee', 'Subagent']
 const tags = ['Cash receipt', 'eWheel']
-const tabs = ['Overview', 'Parties', 'Ledger', 'Notes', 'Files', 'History'] as const
+const tabs = ['Overview', 'Parties', 'Ledger', 'Notes', 'Files', 'Source', 'History'] as const
 type Tab = (typeof tabs)[number]
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 const money = (value: number) => usd.format(value)
@@ -128,7 +131,9 @@ const emptyBond = (office: string): Bond => ({
   suretyPercent: 0,
   updatedAt: '',
 })
-const nameOf = (b: Bond) => b.number || 'Case ' + b.caseNumber
+const nameOf = (b: Bond) =>
+  b.number ||
+  (b.caseNumber ? 'Case ' + b.caseNumber : b.legacy ? 'Source ' + b.legacy.legacyId : 'Unassigned')
 const initials = (name: string) =>
   name
     .split(/\s+/)
@@ -843,7 +848,8 @@ function BondEditor({
     if (busy) return
     setBusy(true)
     try {
-      const result = await ctx.save('bond', b, b.id ? 'Bond updated' : 'Bond created')
+      const { legacy: _source, ...fields } = b
+      const result = await ctx.save('bond', fields, b.id ? 'Bond updated' : 'Bond created')
       if (result) onSaved(result)
     } finally {
       setBusy(false)
@@ -918,7 +924,8 @@ function BondEditor({
                   required
                   onChange={(e) => setBond({ ...b, category: e.target.value, type: '' })}
                 >
-                  <Choices values={classes} />
+                  {b.legacy && !b.category && <option value="">Choose a class</option>}
+                  <Choices values={classes} current={b.category} />
                 </select>
               </label>
               <label className="field">
@@ -1031,6 +1038,7 @@ function BondEditor({
               <label className="field">
                 Mail invoices to
                 <select value={b.mailTo} onChange={(e) => setBond({ ...b, mailTo: e.target.value })}>
+                  {b.legacy && <option value="">Unknown</option>}
                   <Choices values={recipients} current={b.mailTo} />
                 </select>
               </label>
@@ -1053,8 +1061,8 @@ function BondEditor({
                     min="0"
                     max={field === 'suretyPercent' ? 100 : undefined}
                     step="0.01"
-                    defaultValue={b[field] || ''}
-                    placeholder="0.00"
+                    defaultValue={b[field] || (b.legacy && hasValue(b, field) ? 0 : '')}
+                    placeholder={hasValue(b, field) ? '0.00' : 'Unknown'}
                     onChange={(e) => setBond({ ...b, [field]: Number(e.target.value) })}
                   />
                 </label>
@@ -1182,7 +1190,10 @@ function Lifecycle({
           <Details
             rows={[
               ['Bond', nameOf(b)],
-              [renew ? 'Current anniversary' : 'Premium', renew ? date(b.anniversary) : money(b.premium)],
+              [
+                renew ? 'Current anniversary' : 'Premium',
+                renew ? date(b.anniversary) : hasValue(b, 'premium') ? money(b.premium) : 'Unknown',
+              ],
             ]}
           />
           {blocked ? (
@@ -1205,7 +1216,7 @@ function Lifecycle({
                       min={noInvoice ? 0 : 0.01}
                       step="0.01"
                       inputMode="decimal"
-                      defaultValue={premium}
+                      defaultValue={hasValue(b, 'premium') ? premium : ''}
                       onChange={(e) => setPremium(Number(e.target.value))}
                     />
                   </label>
@@ -1217,7 +1228,9 @@ function Lifecycle({
               <div className="bs-info">
                 {noInvoice
                   ? 'This bond is marked “No invoice”. No invoice will be created.'
-                  : 'This creates a ' + money(premium) + ' draft invoice for review. Nothing will be sent.'}
+                  : !premium
+                    ? 'Enter the renewal premium to create a draft invoice.'
+                    : 'This creates a ' + money(premium) + ' draft invoice for review. Nothing will be sent.'}
               </div>
             </>
           )}
@@ -1412,6 +1425,149 @@ function HistoryList({ bondId, ctx }: { bondId: string; ctx: Context }) {
   )
 }
 
+function SourceFiles({ files }: Pick<Legacy, 'files'>) {
+  return (
+    <Section title="Source file references" icon={<Paperclip />}>
+      {files?.length ? (
+        <>
+          <p className="muted">
+            These paths identify files in the original system. The import copies only the references.
+          </p>
+          <ul className="bs-paths">
+            {files.map((path, index) => (
+              <li key={index}>
+                <FileText size={16} />
+                {path || '—'}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <Empty>No file references in this import.</Empty>
+      )}
+    </Section>
+  )
+}
+
+function SourceNotes({ notes }: Pick<Legacy, 'notes'>) {
+  return (
+    <Section title="Source notes" icon={<NotebookPen />}>
+      {!notes?.length && <Empty>No notes in this import.</Empty>}
+      {notes?.map(({ text, author, date }, i) => (
+        <article key={i} className="bs-note">
+          <div className="bs-author">
+            <strong>{author || 'Unknown author'}</strong>
+            <small>{date || 'Date unknown'}</small>
+          </div>
+          <p>{text || '—'}</p>
+        </article>
+      ))}
+    </Section>
+  )
+}
+
+function SourceParties({ parties }: Pick<Legacy, 'parties'>) {
+  return (
+    <Section title="Source parties" icon={<Users />}>
+      {!parties?.length && <Empty>No separate contact details in this import.</Empty>}
+      {parties?.map((party, i) => (
+        <article className="bs-source-party" key={i}>
+          <strong>{party.name || 'Name unknown'}</strong>
+          <small>{party.role || 'Role unknown'}</small>
+          <Details
+            rows={[
+              ['Company', party.company],
+              ['Email', party.email],
+              ['Phone', party.phone],
+              ['Address', party.address],
+            ]}
+          />
+        </article>
+      ))}
+    </Section>
+  )
+}
+
+function SourceTable({ title, rows }: { title: string; rows?: string[][] }) {
+  const [header, ...entries] = rows || []
+  return (
+    <Section title={title} icon={<FileText />}>
+      {header && (
+        <div className="table-scroll bs-source-table" tabIndex={0} role="region" aria-label={title}>
+          <table aria-label={title}>
+            <thead>
+              <tr>
+                {header.map((label, i) => (
+                  <th scope="col" key={i}>
+                    {label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {entries.map((row, i) => (
+                <tr key={i}>
+                  {row.map((cell, j) => (
+                    <td key={j}>{cell}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {!entries.length && <Empty>No rows in this import.</Empty>}
+    </Section>
+  )
+}
+
+function SourceLedger({ source }: { source: Legacy }) {
+  return (
+    <>
+      <p className="bs-info">Historical entries are read-only and excluded from posted balances.</p>
+      <SourceTable title="Source ledger" rows={source.ledger} />
+      <SourceTable title="Source invoices" rows={source.invoices} />
+    </>
+  )
+}
+
+function SourceRecord({ source }: { source: Legacy }) {
+  const { legacyId, scenario, parties, files, notes, ledger, invoices, extra, ...fields } = source
+  const labels: Record<string, string> = {
+    batchId: 'Import batch ID',
+    number: 'Bond number',
+    caseNumber: 'Case number',
+    category: 'Bond class',
+    amount: 'Bond amount',
+    suretyPercent: 'Surety share (%)',
+    effective: 'Hearing / effective',
+  }
+  const fieldRows: [string, string][] = Object.entries(fields).map(([key, value]) => [
+    labels[key] ??
+      key.charAt(0).toUpperCase() + key.slice(1).replace(/[A-Z]/g, (letter) => ' ' + letter.toLowerCase()),
+    Array.isArray(value) ? value.join(' · ') : String(value ?? ''),
+  ])
+  return (
+    <>
+      <Section title="Original record" icon={<Archive />} action={<span className="badge">Read only</span>}>
+        <p className="muted">
+          Values as captured at import. A dash means the field was blank or unavailable.
+        </p>
+        <Details rows={[['Source ID', legacyId], ['Scenario', scenario], ...fieldRows]} />
+      </Section>
+      {extra && Object.keys(extra).length > 0 && (
+        <Section title="Additional source fields">
+          <Details rows={Object.entries(extra)} />
+        </Section>
+      )}
+      <SourceParties parties={parties} />
+      <SourceNotes notes={notes} />
+      <SourceLedger source={source} />
+      <SourceFiles files={files} />
+    </>
+  )
+}
+
 function AttachmentList({ ctx, bondId }: { ctx: Context; bondId: string }) {
   const fileInput = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
@@ -1540,6 +1696,7 @@ export function BondPanel(props: PanelProps) {
           duplicate
             ? {
                 ...bond,
+                legacy: undefined,
                 id: '',
                 updatedAt: '',
                 status: 'Unissued',
@@ -1585,6 +1742,12 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
   })
   const outstanding = bills.reduce((n, bill) => n + bill.balance, 0)
   const future = bills.filter((bill) => bill.invoice.due > today()).reduce((n, bill) => n + bill.balance, 0)
+  const source = b.legacy
+  const noPostedBalance = !!source && !invoices.some((i) => i.status === 'Posted')
+  const premium = hasValue(b, 'premium') ? money(b.premium) : 'Unknown'
+  const importedNotes = new Set(notes.map((n) => n.legacyIndex))
+  const archivedOnly = source?.notes?.filter((_, i) => !importedNotes.has(i))
+  const noteCount = notes.length + (archivedOnly?.length || 0)
   const canEdit = canWrite(ctx)
   const show = (t: Tab) => {
     setTab(t)
@@ -1632,13 +1795,14 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
         )
       }
     >
-      {!notes.length && <Empty>No notes on this bond.</Empty>}
+      {!noteCount && <Empty>{source ? 'No notes here or in this import.' : 'No notes on this bond.'}</Empty>}
       {(tab === 'Overview' ? notes.slice(0, 1) : notes).map((n) => (
         <article key={n.id} className="bs-note">
           <div className="bs-author">
             {n.pinned && <Pin size={14} fill="currentColor" />}
-            <strong>{n.author}</strong>
-            <small>{stamp(n.at)}</small>
+            <strong>{n.author || 'Unknown author'}</strong>
+            <small>{/^\d{4}-\d{2}-\d{2}$/.test(n.at) ? date(n.at) : stamp(n.at)}</small>
+            {n.legacyIndex !== undefined && !n.tag && <span className="badge">Imported</span>}
             {n.tag && <span className="badge">{n.tag}</span>}
             {canEdit && (
               <div>
@@ -1668,9 +1832,9 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
           <p className={tab === 'Overview' ? 'bs-clamp' : ''}>{n.text}</p>
         </article>
       ))}
-      {notes.length > 0 && tab === 'Overview' && (
+      {noteCount > 0 && tab === 'Overview' && (
         <button className="bs-link" onClick={() => show('Notes')}>
-          View notes ({notes.length}) <ArrowRight size={14} />
+          View notes ({noteCount}) <ArrowRight size={14} />
         </button>
       )}
     </Section>
@@ -1681,45 +1845,68 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
         <div>
           <div className="bs-id">
             <h2>{nameOf(b)}</h2>
-            <button title="Copy number" aria-label="Copy number" className="icon-btn" onClick={copyNumber}>
-              {copy === 'Copied' ? <Check size={16} /> : <ClipboardCopy size={16} />}
-            </button>
+            {(b.number || b.caseNumber) && (
+              <button title="Copy number" aria-label="Copy number" className="icon-btn" onClick={copyNumber}>
+                {copy === 'Copied' ? <Check size={16} /> : <ClipboardCopy size={16} />}
+              </button>
+            )}
             <span className="badge" data-status={b.status}>
               {b.status}
             </span>
             {copy && <small role="status">{copy}</small>}
           </div>
-          <span className="muted">
-            {b.type} · {b.office}
-          </span>
+          <span className="muted">{[b.type, b.office].filter(Boolean).join(' · ')}</span>
         </div>
         <Close onClick={close} />
       </div>
       <div className="bs-tabs">
-        {tabs.map((t) => (
-          <button key={t} aria-current={tab === t ? 'page' : undefined} onClick={() => show(t)}>
-            {t}
-            {t === 'Notes' && notes.length > 0 && <span>{notes.length}</span>}
-          </button>
-        ))}
+        {tabs
+          .filter((t) => t !== 'Source' || source)
+          .map((t) => (
+            <button key={t} aria-current={tab === t ? 'page' : undefined} onClick={() => show(t)}>
+              {t}
+              {t === 'Notes' && noteCount > 0 && <span>{noteCount}</span>}
+            </button>
+          ))}
       </div>
       <div className="bs-pad" key={tab}>
         {tab === 'Overview' && (
           <>
+            {source && (
+              <div className="bs-info bs-source-summary">
+                <Archive size={18} />
+                <div>
+                  <strong>{source.scenario || 'Imported bond'}</strong>
+                  <p>
+                    Source ID {source.legacyId}
+                    {noPostedBalance ? ' · No posted balance' : ''}
+                  </p>
+                  {source.extra?.['Account status'] && (
+                    <p>
+                      Source account · {source.extra['Account status']}
+                      {source.extra['Current due'] && ' · Current due ' + source.extra['Current due']}
+                    </p>
+                  )}
+                </div>
+                <button className="bs-link" onClick={() => show('Source')}>
+                  View source <ArrowRight size={14} />
+                </button>
+              </div>
+            )}
             <div className="bs-totals">
               <div>
                 <span>Bond amount</span>
-                <strong>{money(b.amount)}</strong>
+                <strong>{hasValue(b, 'amount') ? money(b.amount) : 'Unknown'}</strong>
               </div>
               <div>
                 <span>Premium</span>
-                <strong>{money(b.premium)}</strong>
+                <strong>{premium}</strong>
               </div>
               <button onClick={() => show('Ledger')}>
                 <span>
-                  Balance <ArrowUpRight size={13} />
+                  {source ? 'Posted balance' : 'Balance'} <ArrowUpRight size={13} />
                 </span>
-                <strong>{money(outstanding / 100)}</strong>
+                <strong>{noPostedBalance ? '—' : money(outstanding / 100)}</strong>
               </button>
             </div>
             <Section title="Bond information" icon={<ShieldCheck />}>
@@ -1732,7 +1919,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                   ['Agent', b.agent],
                   ['Underwriter', b.underwriter],
                   ['Day file', b.dayFile],
-                  ['Surety share', b.suretyPercent + '%'],
+                  ['Surety share', hasValue(b, 'suretyPercent') ? b.suretyPercent + '%' : 'Unknown'],
                 ]}
               />
               {!!b.flags.length && (
@@ -1776,6 +1963,11 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
         )}
         {tab === 'Parties' && (
           <>
+            {source && (
+              <button className="bs-link" onClick={() => show('Source')}>
+                View original parties <ArrowRight size={14} />
+              </button>
+            )}
             {members.map(({ role, p }) => (
               <Section
                 key={role}
@@ -1810,20 +2002,24 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
         )}
         {tab === 'Ledger' && (
           <>
-            <div className="bs-totals">
-              <div>
-                <span>Current due</span>
-                <strong>{money((outstanding - future) / 100)}</strong>
+            {noPostedBalance ? (
+              <p className="bs-info">No invoice has been posted for this bond in this workspace.</p>
+            ) : (
+              <div className="bs-totals">
+                <div>
+                  <span>Current due</span>
+                  <strong>{money((outstanding - future) / 100)}</strong>
+                </div>
+                <div>
+                  <span>Future due</span>
+                  <strong>{money(future / 100)}</strong>
+                </div>
+                <div>
+                  <span>Total balance</span>
+                  <strong>{money(outstanding / 100)}</strong>
+                </div>
               </div>
-              <div>
-                <span>Future due</span>
-                <strong>{money(future / 100)}</strong>
-              </div>
-              <div>
-                <span>Total balance</span>
-                <strong>{money(outstanding / 100)}</strong>
-              </div>
-            </div>
+            )}
             <Section
               title="Invoicing"
               icon={<DollarSign />}
@@ -1837,14 +2033,14 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                 rows={[
                   ['Mail to', b.mailTo],
                   ['Description', b.description],
-                  ['Premium', money(b.premium)],
+                  ['Premium', premium],
                   ['Invoicing', b.flags.includes('No invoice') ? 'Disabled' : 'Enabled'],
                 ]}
               />
             </Section>
             <Section title="Ledger entries" icon={<FileText />}>
               {!bills.length ? (
-                <Empty>No invoices on this bond.</Empty>
+                <Empty>{source ? 'No invoices created here.' : 'No invoices on this bond.'}</Empty>
               ) : (
                 <div className="table-scroll">
                   <table>
@@ -1900,10 +2096,22 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                 </div>
               )),
             )}
+            {source && <SourceLedger source={source} />}
           </>
         )}
-        {tab === 'Notes' && noteList}
-        {tab === 'Files' && <AttachmentList ctx={ctx} bondId={b.id} />}
+        {tab === 'Notes' && (
+          <>
+            {noteList}
+            {!!archivedOnly?.length && <SourceNotes notes={archivedOnly} />}
+          </>
+        )}
+        {tab === 'Files' && (
+          <>
+            {source && <SourceFiles files={source.files} />}
+            <AttachmentList ctx={ctx} bondId={b.id} />
+          </>
+        )}
+        {tab === 'Source' && source && <SourceRecord source={source} />}
         {tab === 'History' && <HistoryList ctx={ctx} bondId={b.id} />}
       </div>
       {canEdit && (

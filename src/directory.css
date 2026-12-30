@@ -76,6 +76,17 @@ button.chosen,
   margin-top: 4px;
   color: var(--muted);
 }
+.directory td .import-scenario {
+  width: fit-content;
+  max-width: 28ch;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 3px 7px;
+  color: var(--accent);
+  background: var(--tint);
+  border-radius: 5px;
+  font-weight: 550;
+}
 .directory .trim-text {
   max-width: 300px;
   overflow: hidden;

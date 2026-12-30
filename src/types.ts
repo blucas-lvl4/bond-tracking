@@ -34,7 +34,28 @@ export type Party = {
   address: string
   company: string
 }
+export type Legacy = {
+  legacyId: string
+  scenario?: string
+  source?: string
+  batchId?: string
+  notes?: { text: string; author: string; date: string }[]
+  ledger?: string[][]
+  invoices?: string[][]
+  files?: string[]
+  parties?: {
+    role: string
+    name: string
+    company?: string
+    email?: string
+    phone?: string
+    address?: string
+  }[]
+  extra?: Record<string, string>
+  [key: string]: unknown
+}
 export type Bond = {
+  legacy?: Legacy
   id: string
   number: string
   caseNumber: string
@@ -67,6 +88,7 @@ export type Bond = {
   updatedAt: string
 }
 export type Note = {
+  legacyIndex?: number
   id: string
   bondId: string
   text: string
@@ -128,6 +150,7 @@ export type Audit = {
 }
 export type User = { id: string; name: string; role: string }
 export type Data = {
+  staging?: boolean
   renewals: { id: string; bondId: string; date: string; premium: number; anniversary: string }[]
   bonds: Bond[]
   parties: Party[]

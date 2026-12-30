@@ -1,3 +1,6 @@
+import { deposit } from './intake.mjs'
+import { stagingUser } from './staging.mjs'
+import * as imports from './imports.mjs'
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { extname, resolve, sep } from 'node:path'
@@ -77,7 +80,9 @@ export function app(store, authenticate, dist = 'dist') {
     res.setHeader('X-Frame-Options', 'DENY')
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; connect-src 'self' wss:; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      "default-src 'self'; connect-src 'self'" +
+        (store.staging ? '' : ' wss:') +
+        "; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     )
     try {
       const url = new URL(req.url, 'http://localhost')
@@ -87,10 +92,34 @@ export function app(store, authenticate, dist = 'dist') {
         const site = req.headers['sec-fetch-site']
         check(!site || site === 'same-origin' || site === 'none', 'Cross-origin request blocked.', 403)
       }
-      user = (await authenticate(req.headers.authorization)) || anonymous
+      if (store.staging && route === '/intake') return await deposit(store, req, res)
+      if (store.staging) {
+        const operator = stagingUser(store, req, res, route)
+        if (!operator) return
+        user = operator
+      } else user = (await authenticate(req.headers.authorization)) || anonymous
       if (user === anonymous) {
         res.setHeader('WWW-Authenticate', 'Basic realm="Bond Services", charset="UTF-8"')
         throw new Problem('Sign in to Bond Services.', 401)
+      }
+      if (route === '/api/imports' || route.startsWith('/api/imports/')) {
+        check(
+          store.staging && !store.demo && user.role === 'Administrator',
+          'Staging administrator required.',
+          403,
+        )
+        if (route === '/api/imports' && req.method === 'GET')
+          return json(res, 200, imports.history(store, user))
+        const op = route.split('/').at(-1)
+        check(
+          ['preview', 'apply', 'rollback'].includes(op) &&
+            route === '/api/imports/' + op &&
+            req.method === 'POST',
+          'Invalid import request.',
+          405,
+        )
+        attempted = op
+        return json(res, 200, imports[op](store, user, await readJson(req)))
       }
       if (route === '/api/action' && req.method === 'POST') {
         const body = await readJson(req)
@@ -157,7 +186,8 @@ export function app(store, authenticate, dist = 'dist') {
       const message = status === 500 ? 'Unable to complete this operation.' : error.message
       try {
         if (status === 401) {
-          if (req.headers.authorization) store.audit(anonymous, 'Failed sign-in', 'Bond Services')
+          if (store.staging) store.audit(anonymous, 'Rejected staging access', 'Bond Services')
+          else if (req.headers.authorization) store.audit(anonymous, 'Failed sign-in', 'Bond Services')
         } else {
           store.audit(user, 'Rejected ' + (attempted || 'request'), message, { bondId: bondId.slice(0, 128) })
         }

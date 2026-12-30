@@ -1,0 +1,56 @@
+name: bond-tracking-staging
+services:
+  app:
+    image: bond-services:staging
+    build: .
+    networks: [default]
+    volumes:
+      - pilot:/var/lib/bonds
+      - keys:/var/lib/bond-keys
+    environment:
+      BOND_STAGING: "1"
+      BOND_KEY_FILE: /var/lib/bond-keys/staging.key
+      BOND_TIME_ZONE: America/Los_Angeles
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+  loopback:
+    image: bond-services:staging
+    pull_policy: never
+    depends_on:
+      app:
+        condition: service_healthy
+    networks: [browser, default]
+    ports:
+      - "127.0.0.1:4291:3000"
+    # A fixed TCP relay with no database or key volumes.
+    command:
+      - node
+      - -e
+      - |
+        const net = require('node:net')
+        net.createServer(client => {
+          const app = net.connect(3000, 'app')
+          client.on('error', () => app.destroy()).on('close', () => app.destroy())
+          app.on('error', () => client.destroy()).on('close', () => client.destroy())
+          client.pipe(app).pipe(client)
+        }).listen(3000,'0.0.0.0')
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+networks:
+  browser:
+    ipam:
+      config:
+        - subnet: ${BOND_STAGE_SUBNET:-10.249.197.224/28}
+  default:
+    internal: true
+volumes:
+  pilot:
+  keys:

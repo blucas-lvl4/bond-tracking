@@ -23,6 +23,7 @@ import {
   iso,
   money,
   renewal,
+  renewalWindow,
   request,
   type Segment,
   type Index,
@@ -67,17 +68,19 @@ function Spark({ values, color }: { values: number[]; color: string }) {
   )
 }
 function Metrics({
+  days,
   bonds,
   drill,
   navigate,
 }: {
+  days: number
   bonds: Bond[]
   drill: Props['drill']
   navigate: Props['navigate']
 }) {
   const now = new Date(),
     current = bonds.filter(active),
-    soon = bonds.filter(renewal)
+    soon = bonds.filter((b) => renewal(b, days))
   const getDay = (offset: number) => iso(new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset))
   const range = (i: number) => {
     const from = getDay((i - 12) * 30),
@@ -126,8 +129,8 @@ function Metrics({
       icon: CalendarClock,
       total: soon.length.toLocaleString(),
       value: () => 1,
-      detail: 'next 30 days',
-      test: renewal,
+      detail: 'next ' + days + ' days',
+      test: (b: Bond) => renewal(b, days),
     },
   ]
   return (
@@ -145,7 +148,7 @@ function Metrics({
             onClick={() => (i === 3 ? navigate('Renewals') : drill({ label: 'Active bonds', test }))}
             title={
               i === 3
-                ? 'Open bonds due within 30 days, including overdue'
+                ? 'Open bonds due within ' + days + ' days, including overdue'
                 : 'Open bonds · ' +
                   (diff >= 0 ? '+' : '') +
                   diff.toFixed(1) +
@@ -172,7 +175,7 @@ function Metrics({
                 </>
               ) : (
                 <>
-                  <span className="soon">{sub}</span>
+                  <span className="soon">{sub}</span> · {days}d window
                 </>
               )}
             </span>
@@ -195,7 +198,7 @@ function Activity({
   drill: Props['drill']
   log: Props['log']
 }) {
-  const [span, setSpan] = useState(12),
+  const [span, setSpan] = useState(data.staging ? 24 : 12),
     [lines, setLines] = useState(false),
     [hover, setHover] = useState(-1)
   const now = new Date(),
@@ -241,7 +244,7 @@ function Activity({
               log('Changed chart period', e.target.value + ' months')
             }}
           >
-            {[12, 6, 3].map((n) => (
+            {(data.staging ? [24, 12, 6, 3] : [12, 6, 3]).map((n) => (
               <option value={n} key={n}>
                 Last {n} months
               </option>
@@ -341,7 +344,9 @@ function Activity({
             ) : (
               <button className="point-hit" aria-label={m.title} />
             )}
-            <span className="tick">{m.label}</span>
+            <span className="tick">
+              {span <= 12 ? m.label : i % 3 === 0 ? m.label + ' ’' + m.key.slice(2, 4) : ''}
+            </span>
             {hover === i && (
               <div className={'tip ' + (i < span / 3 ? 'edge-l' : i >= (span * 2) / 3 ? 'edge-r' : '')}>
                 <b>{m.title}</b>
@@ -495,6 +500,61 @@ function Portfolio({ bonds, drill, log }: { bonds: Bond[]; drill: Props['drill']
     </section>
   )
 }
+function ImportSummary({ bonds, drill }: { bonds: Bond[]; drill: Props['drill'] }) {
+  const imported = bonds.filter((b) => b.legacy)
+  if (!imported.length) return null
+  const scenarios = new Map<string, number>()
+  for (const b of imported) {
+    const group = b.legacy?.scenario || 'Other imports'
+    scenarios.set(group, (scenarios.get(group) ?? 0) + 1)
+  }
+  const count = (field: 'ledger' | 'invoices' | 'files' | 'notes') =>
+    sum(imported, (b) =>
+      Math.max(0, (b.legacy?.[field]?.length ?? 0) - (field === 'ledger' || field === 'invoices' ? 1 : 0)),
+    ).toLocaleString()
+  return (
+    <section className="panel pilot-summary">
+      <div className="card-title">
+        <h2>
+          {imported.every((b) => b.legacy?.source === 'qa') ? 'QA pilot' : 'Staging imports'} ·{' '}
+          {imported.length} bonds
+        </h2>
+        <button
+          className="text-link"
+          onClick={() => drill({ label: 'Imported bonds', test: (b) => !!b.legacy })}
+        >
+          Review bonds <ArrowRight size={14} />
+        </button>
+      </div>
+      <p className="muted">
+        {count('notes')} notes · {count('files')} scan paths · {count('invoices')} invoice rows ·{' '}
+        {count('ledger')} ledger rows
+      </p>
+      <div className="pilot-groups">
+        {[...scenarios]
+          .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+          .map(([group, n]) => (
+            <button
+              key={group}
+              onClick={() =>
+                drill({
+                  label: group,
+                  test: (b) => !!b.legacy && (b.legacy.scenario || 'Other imports') === group,
+                })
+              }
+            >
+              {group}
+              <strong>{n}</strong>
+            </button>
+          ))}
+      </div>
+      <small className="muted">
+        The Source tab preserves imported history. Only invoices posted here affect local balances.
+      </small>
+    </section>
+  )
+}
+
 export function Dashboard(props: Props) {
   const { data, office, openBond, navigate, index, drill, log } = props
   type Recent = Pick<Audit, 'id' | 'action' | 'actor' | 'at' | 'bondId'>
@@ -517,12 +577,13 @@ export function Dashboard(props: Props) {
   }, [data, office])
   const bonds = useMemo(() => data.bonds.filter((b) => !office || b.office === office), [office, data])
   const upcoming = bonds
-    .filter(renewal)
+    .filter((b) => renewal(b, renewalWindow(data)))
     .sort((a, b) => a.anniversary.localeCompare(b.anniversary))
     .slice(0, 6)
   return (
     <div className="dashboard">
-      <Metrics bonds={bonds} drill={drill} navigate={navigate} />
+      <Metrics days={renewalWindow(data)} bonds={bonds} drill={drill} navigate={navigate} />
+      {data.staging && <ImportSummary bonds={bonds} drill={drill} />}
       <div className="dash-row">
         <Activity {...{ bonds, data, drill, log }} />
         <Portfolio {...{ bonds, drill, log }} />
@@ -577,7 +638,9 @@ export function Dashboard(props: Props) {
               </tbody>
             </table>
           </div>
-          {!upcoming.length && <p className="empty">No renewals due in the next 30 days.</p>}
+          {!upcoming.length && (
+            <p className="empty">No renewals due in the next {renewalWindow(data)} days.</p>
+          )}
         </section>
         <section className="panel dash-card recent">
           <div className="card-title">

@@ -665,3 +665,43 @@ select.mini-select {
     font-size: 19px;
   }
 }
+
+.pilot-summary {
+  padding: 18px 20px;
+}
+.pilot-summary .card-title {
+  flex-wrap: wrap;
+  margin-bottom: 0;
+}
+.pilot-summary p {
+  margin: 6px 0 14px;
+  font-size: 13px;
+}
+.pilot-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.pilot-groups button {
+  display: flex;
+  text-align: left;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  color: var(--secondary);
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.pilot-groups button:hover {
+  background: var(--tint);
+  border-color: var(--accent);
+}
+.pilot-groups strong {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}

@@ -53,8 +53,15 @@ export class Store {
         kind TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL CHECK (json_valid(body)),
         PRIMARY KEY(kind,id)
       );
-      CREATE UNIQUE INDEX IF NOT EXISTS record_number ON records(kind,upper(body->>'number'))
-        WHERE kind IN ('bond','invoice') AND body->>'number' != '';
+      CREATE TABLE IF NOT EXISTS hidden_imports (
+        kind TEXT NOT NULL,id TEXT NOT NULL,batch TEXT NOT NULL,PRIMARY KEY(kind,id)
+      );
+      CREATE VIEW IF NOT EXISTS active_records AS
+        SELECT r.rowid AS rowid,r.kind,r.id,r.body FROM records r
+        WHERE NOT EXISTS (SELECT 1 FROM hidden_imports h WHERE h.kind=r.kind AND h.id=r.id);
+      CREATE UNIQUE INDEX IF NOT EXISTS active_record_number ON records(kind,upper(body->>'number'))
+        WHERE kind IN ('bond','invoice') AND body->>'number' != '' AND body->>'archivedBy' IS NULL;
+      DROP INDEX IF EXISTS record_number;
       CREATE INDEX IF NOT EXISTS ledger_by_invoice ON records(kind,body->>'invoiceId');
       CREATE UNIQUE INDEX IF NOT EXISTS documents_by_bond_digest
         ON records(body->>'bondId',body->>'sha256') WHERE kind='document';
@@ -117,15 +124,15 @@ export class Store {
 
   read(kind, id) {
     check(typeof id === 'string' && id, 'Missing ' + kind + ' ID.')
-    const row = this.db.prepare('SELECT body FROM records WHERE kind=? AND id=?').get(kind, id)
+    const row = this.db.prepare('SELECT body FROM active_records WHERE kind=? AND id=?').get(kind, id)
     check(row, 'Could not find that ' + kind + '.', 404)
     return JSON.parse(row.body)
   }
 
   data(user) {
-    const data = { user, demo: this.demo }
+    const data = { user, demo: this.demo, staging: !!this.staging }
     for (const collection of Object.values(collections)) data[collection] = []
-    for (const row of this.db.prepare('SELECT kind,body FROM records ORDER BY rowid DESC').iterate()) {
+    for (const row of this.db.prepare('SELECT kind,body FROM active_records ORDER BY rowid DESC').iterate()) {
       data[collections[row.kind]].push(JSON.parse(row.body))
     }
     return data
@@ -138,14 +145,14 @@ export class Store {
     const bonds = this.db
       .prepare(
         `SELECT id, body->>'number' AS number,
-        body->>'caseNumber' AS caseNumber FROM records
+        body->>'caseNumber' AS caseNumber FROM active_records
         WHERE kind='bond' ORDER BY rowid LIMIT ? OFFSET ?`,
       )
       .all(size + 1, offset)
     const documents = this.db
       .prepare(
         `SELECT id, body->>'bondId' AS bondId,
-        body->>'sha256' AS sha256 FROM records
+        body->>'sha256' AS sha256 FROM active_records
         WHERE kind='document' ORDER BY rowid LIMIT ? OFFSET ?`,
       )
       .all(size + 1, offset)
@@ -158,7 +165,7 @@ export class Store {
       .prepare(
         `
       SELECT a.id,a.actor,a.action,a.at,a.bondId,a.source
-      FROM audit a JOIN records r ON r.id=a.bondId AND r.kind='bond'
+      FROM audit a JOIN active_records r ON r.id=a.bondId AND r.kind='bond'
       WHERE a.source IN ('server','sample') AND a.action NOT LIKE 'Viewed %'
         AND (?='' OR r.body->>'office'=?)
       ORDER BY a.id DESC LIMIT 6`,
