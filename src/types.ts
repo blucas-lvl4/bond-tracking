@@ -26,6 +26,7 @@ export const statuses = [
 ]
 export const roles = ['Principal', 'Obligee', 'Attorney', 'Law firm', 'Paralegal', 'Subagent']
 export type Party = {
+  readOnly?: boolean
   id: string
   name: string
   role: string
@@ -181,6 +182,8 @@ export type Audit = {
 }
 export type User = { id: string; name: string; role: string }
 export type Data = {
+  admin?: AdminData
+  access?: Access
   staging?: boolean
   renewals: { id: string; bondId: string; date: string; premium: number; anniversary: string }[]
   bonds: Bond[]
@@ -196,3 +199,47 @@ export type Data = {
 export type Save = (action: string, payload: object, success?: string) => Promise<string>
 export type Log = (action: string, target: string, bondId?: string) => Promise<void>
 export type Context = { data: Data; save: Save; log: Log; openBond: (id: string) => void; office: string }
+
+export type AdminUser = {
+  id: string
+  name: string
+  email: string
+  active: boolean
+  roleIds: string[]
+  officeIds: string[]
+  homeOfficeId: string
+  allOffices: boolean
+  tenantId: string
+  objectId: string
+}
+export type AdminRole = {
+  id: string
+  name: string
+  description: string
+  active: boolean
+  permissions: string[]
+}
+export type AdminOffice = {
+  id: string
+  name: string
+  code: string
+  address: string
+  city: string
+  state: string
+  zip: string
+  phone: string
+  email: string
+  active: boolean
+}
+export type AdminData = { version: number; users: AdminUser[]; roles: AdminRole[]; offices: AdminOffice[] }
+export type Access = {
+  preview: boolean
+  id: string
+  name: string
+  roles: string[]
+  permissions: string[]
+  offices: string[]
+  activeOffices: string[]
+  homeOffice: string
+  allOffices: boolean
+}

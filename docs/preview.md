@@ -6,6 +6,8 @@ Use only fictional information and test documents in both workspaces. Email, Qui
 
 ## Editable demo walkthrough
 
+See [System administration](administration.md) to manage sample profiles, roles, permissions, home offices and access previews. Unbound Staff accounts are demo operators. Keep their credentials restricted to administrators.
+
 1. Sign in with a Staff account in a fresh private window. Check for **Editable demo**. If a Viewer is already signed in, use a separate browser profile or close all private windows first.
 2. Choose **New bond → Fill sample details** to complete a fictional example with an existing principal, or enter your own sample details. Choose **Create bond**, then **Edit bond** to change and save a field.
 3. Open **Files → Upload files** or drag sample PDFs, PNGs or JPEGs into the drop zone. The limit is 32 MiB per file. To try this without local files, select generated examples and choose **Save to bond**. Saved copies persist independently of later edits. Select saved scans to simulate email or open a scan to review or download it. Quick search includes uploaded filenames.

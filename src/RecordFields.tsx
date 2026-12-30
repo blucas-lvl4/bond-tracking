@@ -1,4 +1,4 @@
-import { accountStatusFor, accountStatuses } from './common'
+import { can, accountStatusFor, accountStatuses } from './common'
 import type { Data, Bond, Party, Reference } from './types'
 
 export function CollectionFields({ b, data, change }: { b: Bond; data: Data; change: (b: Bond) => void }) {
@@ -10,7 +10,10 @@ export function CollectionFields({ b, data, change }: { b: Bond; data: Data; cha
           value={b.accountStatus || ''}
           onChange={(e) => change({ ...b, accountStatus: e.target.value })}
         >
-          <option value="">Automatic · {accountStatusFor({ ...b, accountStatus: '' }, data)}</option>
+          <option value="">
+            Automatic
+            {can(data, 'billing.read') && ' · ' + accountStatusFor({ ...b, accountStatus: '' }, data)}
+          </option>
           {accountStatuses.map((status) => (
             <option key={status}>{status}</option>
           ))}

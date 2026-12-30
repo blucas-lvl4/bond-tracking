@@ -13,7 +13,6 @@ import {
 } from 'lucide-react'
 import {
   classes,
-  offices,
   roles,
   statuses,
   type Audit,
@@ -26,6 +25,7 @@ import {
   accountStatusFor,
   accountStatuses,
   active,
+  can,
   daysLeft,
   date,
   downloadCSV,
@@ -33,6 +33,7 @@ import {
   iso,
   mailTargets,
   money,
+  officeNames,
   request,
   renewalWindow,
   type Index,
@@ -47,6 +48,7 @@ import {
   type Filters,
 } from './demoSearch'
 import { ReferenceFields } from './RecordFields'
+import permissions from './permissions.json'
 import './directory.css'
 
 export function Dialog({
@@ -156,7 +158,7 @@ function demoSearch(data: Data, index: Index) {
       fields: [
         { key: 'number', label: 'Bond #' },
         { key: 'caseNumber', label: 'Case #' },
-        { key: 'office', label: 'Office', options: offices },
+        { key: 'office', label: 'Office', options: officeNames(data) },
         { key: 'type', label: 'Type', options: options('type') },
         { key: 'surety', label: 'Surety company', options: options('surety') },
         { key: 'court', label: 'Court', options: options('court') },
@@ -214,6 +216,18 @@ function demoSearch(data: Data, index: Index) {
     },
   ]
 
+  if (!can(data, 'billing.read')) {
+    const billingFields = new Set([
+      'accountStatus',
+      'payment',
+      'due',
+      'invoice',
+      'reference',
+      'suretyCheck',
+      'balance',
+    ])
+    for (const group of groups) group.fields = group.fields.filter((field) => !billingFields.has(field.key))
+  }
   return { groups, predicate: searchMatcher(data, { parties: index.parties, accountStatusFor, hasValue }) }
 }
 
@@ -248,6 +262,7 @@ export function Directory({
   openBond,
   newBond,
 }: DirectoryProps) {
+  const billing = can(data, 'billing.read')
   const [filter, set] = useState<Filters>({})
   const [group, chooseGroup] = useState(0)
   const filterButton = useRef<HTMLButtonElement>(null)
@@ -428,7 +443,7 @@ export function Directory({
         'Bond value',
         'Premium',
         'Anniversary',
-        'Balance',
+        ...(billing ? ['Balance'] : []),
       ],
       ...rows.map((b) => [
         b.number,
@@ -442,7 +457,7 @@ export function Directory({
         hasValue(b, 'amount') ? b.amount : '',
         hasValue(b, 'premium') ? b.premium : '',
         b.anniversary,
-        index.balance.get(b.id) ?? (b.legacy ? '' : 0),
+        ...(billing ? [index.balance.get(b.id) ?? (b.legacy ? '' : 0)] : []),
       ]),
     ])
   }
@@ -463,7 +478,7 @@ export function Directory({
           <button className="btn" onClick={exportRows}>
             <Download /> Export
           </button>
-          {data.user.role !== 'Viewer' && (
+          {can(data, 'bonds.edit') && officeNames(data, true).length > 0 && (
             <button className="btn primary" onClick={newBond}>
               <Plus />
               New bond
@@ -503,7 +518,11 @@ export function Directory({
               type="search"
               aria-label={renewals ? 'Search renewals' : 'Search bonds'}
               placeholder={
-                scenarios.length ? 'Bond, source ID, scenario, party…' : 'Bond, case, invoice, party, notes…'
+                scenarios.length
+                  ? 'Bond, source ID, scenario, party…'
+                  : billing
+                    ? 'Bond, case, invoice, party, notes…'
+                    : 'Bond, case, party, notes…'
               }
               value={filter.query || ''}
               onChange={(e) => update('query', e.target.value)}
@@ -636,7 +655,7 @@ export function Directory({
             {select('court', 'All courts', list('court'))}
             {select('agent', 'All agents', list('agent'))}
             {select('underwriter', 'All underwriters', list('underwriter'))}
-            {select('balance', 'Any balance', ['Amount due', 'Zero balance', 'Credit'])}
+            {billing && select('balance', 'Any balance', ['Amount due', 'Zero balance', 'Credit'])}
             {select('flag', 'All flags', [...new Set([...bondFlags, ...data.bonds.flatMap((b) => b.flags)])])}
             <label className="field">
               Date field
@@ -762,10 +781,35 @@ export function Directory({
 type Event = Audit
 const display = (v: unknown) =>
   typeof v === 'object' && v ? JSON.stringify(v) : v == null || v === '' ? '—' : String(v)
-export function AuditLog({ openBond, log, data }: Context) {
+const adminEvents = ['adminuser', 'adminrole', 'adminoffice']
+function displayChange(data: Data, event: Event, field: string, value: unknown) {
+  if (!data.admin || !adminEvents.includes(event.entity) || value == null) return display(value)
+  const choices =
+    field === 'roleIds'
+      ? data.admin.roles
+      : field === 'officeIds' || field === 'homeOfficeId'
+        ? data.admin.offices
+        : field === 'permissions'
+          ? permissions.map((p) => ({ id: p.id, name: p.label }))
+          : null
+  if (!choices) return display(value)
+  const values = (Array.isArray(value) ? value : [value]).filter(Boolean)
+  if (!values.length) return '—'
+  return values.map((id) => (
+    <div key={id} title={id}>
+      {choices.find((item) => item.id === id)?.name || id}
+    </div>
+  ))
+}
+export function AuditLog(ctx: Context) {
+  if (!can(ctx.data, 'audit.read')) return null
+  return <AuditEvents key={ctx.data.access?.id} {...ctx} />
+}
+function AuditEvents({ openBond, log, data }: Context) {
   const [events, set] = useState<Event[]>([]),
     [search, query] = useState(''),
     [actor, filter] = useState(''),
+    [category, selectCategory] = useState(''),
     [day, setDay] = useState(''),
     [page, move] = useState(0)
   const [detail, view] = useState<Event | null>(null),
@@ -780,9 +824,10 @@ export function AuditLog({ openBond, log, data }: Context) {
   useEffect(() => {
     void load()
   }, [data])
-  useLogFilter(log, 'Filtered audit log', [actor, day, search].filter(Boolean).join(' · '))
+  useLogFilter(log, 'Filtered audit log', [actor, category, day, search].filter(Boolean).join(' · '))
   const rows = events.filter(
     (e) =>
+      (!category || (category === 'access' ? adminEvents.includes(e.entity) : e.entity === category)) &&
       (!actor || e.actor === actor) &&
       (!day || iso(new Date(e.at)) === day) &&
       [e.action, e.actor, e.target, e.source, e.bondId, e.entityId]
@@ -827,8 +872,8 @@ export function AuditLog({ openBond, log, data }: Context) {
         <div>
           <h1>Audit log</h1>
           <p className="muted">
-            All offices · {rows.length} events · Times shown in{' '}
-            {Intl.DateTimeFormat().resolvedOptions().timeZone}
+            {data.access && !data.access.allOffices ? 'Assigned offices' : 'All offices'} · {rows.length}{' '}
+            events · Times shown in {Intl.DateTimeFormat().resolvedOptions().timeZone}
           </p>
         </div>
         <div className="actions">
@@ -856,6 +901,22 @@ export function AuditLog({ openBond, log, data }: Context) {
               }}
             />
           </label>
+          {data.admin && (
+            <select
+              aria-label="Event category"
+              value={category}
+              onChange={(e) => {
+                selectCategory(e.target.value)
+                move(0)
+              }}
+            >
+              <option value="">All activity</option>
+              <option value="access">Access changes</option>
+              <option value="adminuser">User changes</option>
+              <option value="adminrole">Role changes</option>
+              <option value="adminoffice">Office changes</option>
+            </select>
+          )}
           <select
             aria-label="User"
             value={actor}
@@ -938,6 +999,9 @@ export function AuditLog({ openBond, log, data }: Context) {
             <p className="muted">
               {detail.source} · {detail.entity} {detail.entityId}
             </p>
+            {data.admin && adminEvents.includes(detail.entity) && (
+              <p className="muted">Assignments show current names. Export CSV for the recorded IDs.</p>
+            )}
             {Object.keys(detail.changes).length > 0 ? (
               <table>
                 <thead>
@@ -951,8 +1015,8 @@ export function AuditLog({ openBond, log, data }: Context) {
                   {Object.entries(detail.changes).map(([key, [before, after]]) => (
                     <tr key={key}>
                       <td>{key}</td>
-                      <td>{display(before)}</td>
-                      <td>{display(after)}</td>
+                      <td>{displayChange(data, detail, key, before)}</td>
+                      <td>{displayChange(data, detail, key, after)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -980,6 +1044,7 @@ export function AuditLog({ openBond, log, data }: Context) {
   )
 }
 export function Maintenance({ data, save, log }: Context) {
+  const canEdit = can(data, 'maintenance.edit')
   const [kind, choose] = useState<Reference['kind']>('Bond type'),
     [edit, set] = useState<Reference | null>(null),
     [query, search] = useState('')
@@ -1000,9 +1065,11 @@ export function Maintenance({ data, save, log }: Context) {
       <div className="page-head">
         <div>
           <h1>Maintenance</h1>
-          <p className="muted">Manage reference data for all offices</p>
+          <p className="muted">
+            {canEdit ? 'Manage reference data for all offices' : 'Reference data for all offices'}
+          </p>
         </div>
-        {data.user.role !== 'Viewer' && (
+        {canEdit && (
           <button
             className="btn primary"
             onClick={() =>
@@ -1099,7 +1166,7 @@ export function Maintenance({ data, save, log }: Context) {
                   )}
                   <td>{data.bonds.filter((b) => b[field] === r.name).length}</td>
                   <td>
-                    {data.user.role !== 'Viewer' && (
+                    {canEdit && (
                       <button
                         className="icon-btn"
                         aria-label={'Edit ' + r.name}
@@ -1119,7 +1186,7 @@ export function Maintenance({ data, save, log }: Context) {
         </div>
         {!records.length && <p className="empty">No {kind.toLowerCase()} records found.</p>}
       </section>
-      {edit && (
+      {canEdit && edit && (
         <Dialog title={(edit.id ? 'Edit ' : 'New ') + kind.toLowerCase()} close={() => set(null)}>
           <form
             onSubmit={async (e) => {

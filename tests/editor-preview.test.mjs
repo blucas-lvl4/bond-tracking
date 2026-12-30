@@ -453,3 +453,185 @@ test('adjustments, returns and credit refunds use current balances and roll back
     assert.ok(entries.every((e) => e.postedById === staff.user.id))
   }
 })
+
+function profileApi(request, id) {
+  const header = { 'X-Demo-Profile': id }
+  return {
+    read: async (path = '/api/data', expected = 200) =>
+      (await request(staff, path, expected, undefined, header)).json(),
+    submit: async (action, payload, expected = 200) =>
+      (await (await request(staff, '/api/action', expected, { action, payload }, header)).json()).id,
+    file: (id, expected = 200) => request(staff, '/api/documents/' + id, expected, undefined, header),
+  }
+}
+
+test('access profiles combine roles and scope the workspace, actions, contact edits, downloads and history', async (t) => {
+  const { start, get, request, send } = fixture(t)
+  await start()
+  const owner = await get(staff)
+  assert.equal(owner.admin.roles.length, 5)
+  assert.equal((await get(viewer)).admin, undefined)
+  await request(viewer, '/api/data', 403, undefined, { 'X-Demo-Profile': 'alex' })
+  await send('adminoffice', {}, 403, viewer)
+  await profileApi(request, 'robin').read('/api/data', 403)
+  await profileApi(request, 'unknown').read('/api/data', 403)
+  const restricted = profileApi(request, 'zoe')
+  const agent = profileApi(request, 'leo')
+  const multi = profileApi(request, 'sam')
+  const finance = profileApi(request, 'nora')
+  const audit = profileApi(request, 'avery')
+  const la = owner.bonds.find((b) => b.office === 'Los Angeles')
+  const sd = owner.bonds.find((b) => b.office === 'San Diego')
+  const other = owner.bonds.find((b) => !['Los Angeles', 'San Diego'].includes(b.office))
+  const snapshot = await restricted.read()
+  assert.equal(snapshot.access.homeOffice, 'Los Angeles')
+  assert.ok(snapshot.access.preview)
+  assert.equal(snapshot.admin, undefined)
+  assert.ok(snapshot.bonds.length > 0 && snapshot.bonds.every((b) => b.office === 'Los Angeles'))
+  const ids = new Set(snapshot.bonds.map((b) => b.id))
+  for (const row of [...snapshot.notes, ...snapshot.renewals]) assert.ok(ids.has(row.bondId))
+  for (const key of ['entries', 'invoices', 'documents']) assert.deepEqual(snapshot[key], [])
+  await restricted.submit('note', { bondId: la.id, text: 'Should not save' }, 403)
+  await restricted.submit('adminuser', {}, 403)
+  await restricted.read('/api/audit', 403)
+  assert.deepEqual(await restricted.read('/api/recent'), [])
+  const both = await multi.read()
+  assert.ok(
+    both.access.permissions.includes('billing.ledger') && both.access.permissions.includes('bonds.edit'),
+  )
+  assert.deepEqual(both.access.offices, ['Los Angeles', 'San Diego'])
+  assert.ok(both.invoices.length > 0 && both.entries.length > 0)
+  assert.ok(both.entries.every((e) => both.invoices.some((i) => i.id === e.invoiceId)))
+  const foreign = owner.invoices.find((i) => !both.bonds.some((b) => b.id === i.bondId))
+  const rows = [{ invoiceId: both.invoices[0].id }, { invoiceId: foreign.id }]
+  await multi.submit('receipts', { entries: rows }, 403)
+  await multi.submit('ledgerbatch', { rows }, 403)
+  await multi.submit('bond', other, 403)
+  await multi.submit('bond', { ...sd, office: other.office }, 403)
+  await multi.submit('reference', {}, 403)
+  await agent.submit('note', { bondId: la.id, text: 'Outside' }, 403)
+  await agent.submit('invoice', { bondId: sd.id }, 403)
+  await finance.submit('issue', { id: sd.id }, 403)
+  const note = await agent.submit('note', { bondId: sd.id, text: 'Scoped example', pinned: false })
+  const after = await agent.read()
+  assert.ok(after.notes.some((n) => n.id === note))
+  assert.deepEqual(after.invoices, [])
+  const log = await get(staff, '/api/audit?bondId=' + sd.id)
+  const event = log.find((e) => e.entityId === note)
+  assert.equal(event.actorId, staff.user.id)
+  assert.match(event.actor, /Preview Leo Davis \(leo\)/)
+  const shared = await send('party', { role: 'Principal', name: 'Shared sample' })
+  await send('bond', { ...sd, principal: shared })
+  await send('bond', { ...other, principal: shared })
+  const sharedRow = (await agent.read()).parties.find((p) => p.id === shared)
+  assert.ok(sharedRow.readOnly)
+  await agent.submit('party', { ...sharedRow, name: 'Should fail' }, 403)
+  const privateFirm = await send('party', { role: 'Law firm', name: 'Hidden Example Firm' })
+  const contact = await agent.submit('party', {
+    role: 'Attorney',
+    name: 'Scoped sample',
+    company: 'Hidden Example Firm',
+  })
+  const scoped = (await agent.read()).parties
+  assert.ok(scoped.some((p) => p.id === contact) && !scoped.some((p) => p.id === privateFirm))
+  await agent.submit('party', { ...scoped.find((p) => p.id === contact), firmId: privateFirm }, 403)
+  const file = {
+    bondId: sd.id,
+    name: 'Scoped.pdf',
+    base64: Buffer.from('%PDF-1.7\n% Sample scan\n' + ' '.repeat(40000) + '\n%%EOF\n').toString('base64'),
+  }
+  await agent.submit('document', { ...file, bondId: la.id }, 403)
+  const fileId = await agent.submit('document', file)
+  const laFileId = await send('document', { ...file, bondId: la.id })
+  assert.deepEqual(
+    (await agent.read()).documents.map((f) => f.id),
+    [fileId],
+  )
+  await agent.file(laFileId, 403)
+  await restricted.file(laFileId, 403)
+  await finance.file(fileId, 403)
+  assert.deepEqual((await finance.read()).documents, [])
+  assert.equal(Buffer.from(await (await audit.file(fileId)).arrayBuffer()).toString('base64'), file.base64)
+  const events = await audit.read('/api/audit')
+  assert.ok(events.some((e) => e.entityId === fileId))
+  assert.ok(events.every((e) => e.bondId && e.source !== 'client'))
+  assert.ok((await profileApi(request, 'alex').read()).admin)
+})
+
+test('administration changes take effect on the next request and survive restart, including fixed demo bindings', async (t) => {
+  const { start, get, request, send, save } = fixture(t)
+  await start()
+  const initial = await get(staff)
+  const sd = initial.bonds.find((b) => b.office === 'San Diego')
+  let version = initial.admin.version
+  const role = {
+    id: '',
+    active: true,
+    name: 'Intake',
+    description: 'Intake staff',
+    permissions: ['bonds.edit', 'audit.read'],
+  }
+  const roleId = await send('adminrole', { version: version++, record: role })
+  const restricted = profileApi(request, 'leo')
+  const leo = { ...initial.admin.users.find((u) => u.id === 'leo'), roleIds: [roleId] }
+  await send('adminuser', { version: version++, record: leo })
+  const snapshot = await restricted.read()
+  assert.deepEqual(snapshot.access.roles, ['Intake'])
+  await restricted.submit('issue', { id: sd.id }, 403)
+  await restricted.submit('bond', { ...sd, id: '', status: ' Open ' }, 403)
+  await restricted.submit('bond', { ...sd, description: 'Allowed edit' })
+  const la = initial.bonds.find((b) => b.office === 'Los Angeles')
+  await restricted.read('/api/audit?bondId=' + la.id, 403)
+  const history = await restricted.read('/api/audit')
+  assert.ok(history.some((e) => e.bondId === sd.id))
+  assert.ok(history.every((e) => snapshot.bonds.some((b) => b.id === e.bondId)))
+  assert.deepEqual(await restricted.read('/api/recent?office=Los%20Angeles'), [])
+  await send('adminuser', { version: version - 1, record: leo }, 409)
+  await send('adminuser', { version: version++, record: { ...leo, active: false } })
+  await restricted.read('/api/data', 403)
+  await restricted.submit('bond', sd, 403)
+  const office = {
+    id: '',
+    code: 'EX',
+    name: 'Example County',
+    active: true,
+    address: '',
+    city: '',
+    state: '',
+    zip: '',
+    phone: '',
+    email: '',
+  }
+  const officeId = await send('adminoffice', { version: version++, record: office })
+  const sample = { ...sd, number: 'EX-871', id: '', office: office.name }
+  const id = await send('bond', sample)
+  await send('adminoffice', { version: version++, record: { ...office, id: officeId, active: false } })
+  await send('bond', { ...sample, number: 'EX-872' }, 400)
+  const existing = (await get(staff)).bonds.find((b) => b.id === id)
+  await send('bond', { ...existing, description: 'Historical bond' })
+  await start()
+  const restarted = await get(staff)
+  assert.equal(restarted.admin.version, version)
+  const log = await get(staff, '/api/audit')
+  assert.ok(
+    log.some(
+      (e) =>
+        e.entity === 'adminuser' &&
+        e.entityId === 'leo' &&
+        e.actorId === 'staff' &&
+        e.changes.active?.[1] === false,
+    ),
+  )
+  save({ demoProfile: 'leo' })
+  await start()
+  await request(staff, '/api/data', 403)
+  save({ demoProfile: 'zoe' })
+  await start()
+  const bound = await get(staff)
+  assert.equal(bound.access.preview, false)
+  assert.ok(bound.bonds.length && bound.bonds.every((b) => b.office === 'Los Angeles'))
+  await send('adminuser', {}, 403)
+  await send('bond', la, 403)
+  await profileApi(request, 'alex').read('/api/data', 403)
+  assert.equal((await get(staff)).admin, undefined)
+})

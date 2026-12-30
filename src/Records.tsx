@@ -37,7 +37,6 @@ import {
 } from 'lucide-react'
 import {
   classes,
-  offices,
   roles,
   statuses,
   type Audit,
@@ -49,11 +48,11 @@ import {
 } from './types'
 import { CollectionFields, ContactFields } from './RecordFields'
 import type { DirectoryResults } from './Directory'
-import { hasValue, accountStatusFor, mailTargets } from './common'
+import { accessHeaders, accountStatusFor, can, hasValue, mailTargets, officeNames } from './common'
 import { PrintPackage } from './PrintPackage'
 import { BondLedger } from './BondLedger'
 import { SampleFiles } from './SampleFiles'
-import { StaffScans, useStaffUploads } from './StaffScans'
+import { downloadDocument, StaffScans, useStaffUploads } from './StaffScans'
 import { SampleTransaction } from './SampleTransaction'
 import { sampleDocumentCount } from './sampleDocuments'
 import './records.css'
@@ -109,6 +108,11 @@ const emptyParty = (role = 'Principal'): Party => ({
   email: '',
   address: '',
 })
+function newBondOffice(ctx: Context, preferred = ctx.office) {
+  const active = officeNames(ctx.data, true)
+  const home = ctx.data.access?.homeOffice
+  return active.includes(preferred) ? preferred : home && active.includes(home) ? home : active[0] || ''
+}
 const emptyBond = (office: string): Bond => ({
   id: '',
   number: '',
@@ -116,7 +120,7 @@ const emptyBond = (office: string): Bond => ({
   status: 'Unissued',
   category: classes[0],
   type: '',
-  office: office || offices[0],
+  office,
   surety: '',
   court: '',
   agent: '',
@@ -152,7 +156,6 @@ const initials = (name: string) =>
     .join('')
     .toUpperCase()
 const byName = (a: Party, b: Party) => a.name.localeCompare(b.name)
-const canWrite = (ctx: Context) => ctx.data.user.role !== 'Viewer'
 const discard = () => window.confirm('Discard your unsaved changes?')
 function useUnsaved(dirty: boolean) {
   useEffect(() => {
@@ -489,6 +492,7 @@ function PartyEditor({
 
 export function Parties(ctx: Context) {
   const { data, office, openBond, log } = ctx
+  const canEdit = can(data, 'parties.edit')
   const [q, setQuery] = useState('')
   const [role, setRole] = useState('')
   const [activeFilter, setActiveFilter] = useState('')
@@ -595,7 +599,7 @@ export function Parties(ctx: Context) {
             {office || 'All offices'}
           </div>
         </div>
-        {canWrite(ctx) && (
+        {canEdit && (
           <button className="btn primary" onClick={() => startEdit(emptyParty(role || 'Principal'))}>
             <UserPlus size={17} /> Add party
           </button>
@@ -792,7 +796,7 @@ export function Parties(ctx: Context) {
               ))}
             </Section>
           </div>
-          {canWrite(ctx) && (
+          {canEdit && !selectedParty.readOnly && (
             <div className="bs-foot">
               <button className="btn primary" onClick={() => startEdit(selectedParty)}>
                 <Pencil size={15} /> Edit party
@@ -801,7 +805,7 @@ export function Parties(ctx: Context) {
           )}
         </Layer>
       )}
-      {edit && (
+      {canEdit && edit && !edit.readOnly && (
         <PartyEditor
           ctx={ctx}
           initial={edit}
@@ -941,6 +945,9 @@ function BondEditor({
   const [busy, setBusy] = useState(false)
   const dirty = JSON.stringify(b) !== JSON.stringify(base)
   const refs = ctx.data.references
+  const canAddParty = can(ctx.data, 'parties.edit')
+  const activeOffices = officeNames(ctx.data, true)
+  const canIssue = can(ctx.data, 'bonds.issue')
   const id = useId()
   useUnsaved(dirty)
   const cancel = () => {
@@ -1029,7 +1036,7 @@ function BondEditor({
       if (result) {
         if ((e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'another') {
           void ctx.log('Saved and started another bond', nameOf(b), result)
-          const blank = emptyBond(b.office)
+          const blank = emptyBond(newBondOffice(ctx, b.office))
           resetBase(blank)
           setBond(blank)
           setFilled(false)
@@ -1043,7 +1050,9 @@ function BondEditor({
   const parties = useMemo(() => [...ctx.data.parties].sort(byName), [ctx.data.parties])
   const types = refs.filter((r) => r.kind === 'Bond type' && r.category === b.category)
   const term = types.find((r) => r.name === b.type)?.term
-  const statusOptions = statuses.filter((s) => base.status !== 'Unissued' || s !== 'Open')
+  const statusOptions = statuses.filter(
+    (s) => s !== 'Open' || base.status === 'Open' || (base.status !== 'Unissued' && canIssue),
+  )
   const dates = [
     ['effective', 'Hearing / effective'],
     ['anniversary', 'Anniversary'],
@@ -1067,7 +1076,9 @@ function BondEditor({
             <div className="bs-info demo-starter">
               <span>
                 {filled
-                  ? 'Review the details, then create the bond to try issuing it.'
+                  ? canIssue
+                    ? 'Review the details, then create the bond to try issuing it.'
+                    : 'Review the details, then create the bond.'
                   : 'Use fictional details and files only. Changes are saved in this demo.'}
               </span>
               {!dirty && (
@@ -1107,7 +1118,7 @@ function BondEditor({
               <label className="field">
                 Office *
                 <select value={b.office} required onChange={(e) => setBond({ ...b, office: e.target.value })}>
-                  <Choices values={offices} />
+                  <Choices values={activeOffices} current={base.id ? base.office : undefined} />
                 </select>
               </label>
               <label className="field">
@@ -1219,18 +1230,20 @@ function BondEditor({
                       value={b[field]}
                       onChange={(value) => setBond({ ...b, [field]: value })}
                     />
-                    <button
-                      type="button"
-                      className="btn"
-                      title={'Add ' + role.toLowerCase()}
-                      aria-label={'Add ' + role.toLowerCase()}
-                      onClick={() => {
-                        setNewContact(field)
-                        void ctx.log('Started party', role, b.id)
-                      }}
-                    >
-                      <Plus size={16} />
-                    </button>
+                    {canAddParty && (
+                      <button
+                        type="button"
+                        className="btn"
+                        title={'Add ' + role.toLowerCase()}
+                        aria-label={'Add ' + role.toLowerCase()}
+                        onClick={() => {
+                          setNewContact(field)
+                          void ctx.log('Started party', role, b.id)
+                        }}
+                      >
+                        <Plus size={16} />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -1359,14 +1372,14 @@ function BondEditor({
           <button className="btn primary" disabled={busy || (!dirty && !!b.id)} type="submit">
             {busy ? 'Saving…' : b.id ? 'Save changes' : 'Create bond'}
           </button>
-          {ctx.data.demo && !ctx.data.staging && (
+          {ctx.data.demo && !ctx.data.staging && activeOffices.length > 0 && (
             <button type="submit" value="another" disabled={busy || !dirty} className="btn">
               Save &amp; new
             </button>
           )}
         </div>
       </form>
-      {newContact && (
+      {canAddParty && newContact && (
         <PartyEditor
           initial={emptyParty(links.find(([field]) => field === newContact)![1])}
           ctx={ctx}
@@ -1581,7 +1594,10 @@ function HistoryList({ bondId, ctx }: { bondId: string; ctx: Context }) {
   useEffect(() => {
     const controller = new AbortController()
     setError(false)
-    fetch('/api/audit?bondId=' + encodeURIComponent(bondId), { signal: controller.signal })
+    fetch('/api/audit?bondId=' + encodeURIComponent(bondId), {
+      signal: controller.signal,
+      headers: accessHeaders(),
+    })
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then(setEvents)
       .catch(() => {
@@ -1777,7 +1793,7 @@ function SourceLedger({ source }: { source: Legacy }) {
   )
 }
 
-function SourceRecord({ source }: { source: Legacy }) {
+function SourceRecord({ source, ctx }: { source: Legacy; ctx: Context }) {
   const { legacyId, scenario, parties, files, notes, ledger, invoices, extra, ...fields } = source
   const labels: Record<string, string> = {
     batchId: 'Import batch ID',
@@ -1801,15 +1817,15 @@ function SourceRecord({ source }: { source: Legacy }) {
         </p>
         <Details rows={[['Source ID', legacyId], ['Scenario', scenario], ...fieldRows]} />
       </Section>
-      {extra && Object.keys(extra).length > 0 && (
+      {can(ctx.data, 'billing.read') && extra && Object.keys(extra).length > 0 && (
         <Section title="Additional source fields">
           <Details rows={Object.entries(extra)} />
         </Section>
       )}
       <SourceParties parties={parties} />
       <SourceNotes notes={notes} />
-      <SourceLedger source={source} />
-      <SourceFiles files={files} />
+      {can(ctx.data, 'billing.read') && <SourceLedger source={source} />}
+      {can(ctx.data, 'files.read') && <SourceFiles files={files} />}
     </>
   )
 }
@@ -1828,7 +1844,7 @@ function AttachmentList({
   const fileInput = useRef<HTMLInputElement>(null)
   const [error, setError] = useState('')
   const files = ctx.data.documents.filter((d) => d.bondId === bondId).sort((a, b) => b.at.localeCompare(a.at))
-  const canUpload = canWrite(ctx)
+  const canUpload = can(ctx.data, 'files.upload')
   async function upload(file: File) {
     if (!canUpload || busy) return
     setError('')
@@ -1886,11 +1902,10 @@ function AttachmentList({
       )}
       {!files.length && <Empty>No files attached.{canUpload ? ' Upload a file up to 32 MiB.' : ''}</Empty>}
       {files.map((file) => (
-        <a
+        <button
           key={file.id}
           className="bs-list-button"
-          download={file.name}
-          href={'/api/documents/' + encodeURIComponent(file.id)}
+          onClick={() => void downloadDocument(file, setError)}
         >
           <FileText size={19} />
           <div>
@@ -1900,7 +1915,7 @@ function AttachmentList({
             </span>
           </div>
           <Download size={16} />
-        </a>
+        </button>
       ))}
     </Section>
   )
@@ -1914,8 +1929,10 @@ type PanelProps = Context & {
 export function BondPanel(props: PanelProps) {
   const { data, id, office, close, openBond, log } = props
   const bond = data.bonds.find((b) => b.id === id)
+  const canEdit = can(data, 'bonds.edit')
+  const newOffice = newBondOffice(props)
   const [editor, setEditor] = useState<Bond | null>(() =>
-    id === 'new' && canWrite(props) ? emptyBond(office) : null,
+    id === 'new' && canEdit && newOffice ? emptyBond(newOffice) : null,
   )
   const opened = useRef('')
   useEffect(() => {
@@ -1924,7 +1941,7 @@ export function BondPanel(props: PanelProps) {
     if (bond) void log('Viewed bond', nameOf(bond), bond.id)
     else if (id === 'new') void log('Started bond', office || 'All offices')
   }, [id, bond, office, log])
-  if (editor)
+  if (canEdit && editor)
     return (
       <BondEditor
         ctx={props}
@@ -1956,6 +1973,7 @@ export function BondPanel(props: PanelProps) {
           duplicate
             ? {
                 ...bond,
+                office: newBondOffice(props, bond.office),
                 legacy: undefined,
                 id: '',
                 updatedAt: '',
@@ -1986,7 +2004,7 @@ function SampleActions({
   commands,
 }: {
   opened: () => void
-  commands: [string, ReactNode, () => void][]
+  commands: (false | [string, ReactNode, () => void])[]
 }) {
   const menu = useRef<HTMLDetailsElement>(null)
   useEffect(() => {
@@ -2023,18 +2041,20 @@ function SampleActions({
         Actions <ChevronDown />
       </summary>
       <div role="group" aria-label="Bond actions">
-        {commands.map(([label, icon, action]) => (
-          <button
-            key={label}
-            onClick={() => {
-              close()
-              action()
-            }}
-          >
-            {icon}
-            {label}
-          </button>
-        ))}
+        {commands
+          .filter((command) => command !== false)
+          .map(([label, icon, action]) => (
+            <button
+              key={label}
+              onClick={() => {
+                close()
+                action()
+              }}
+            >
+              {icon}
+              {label}
+            </button>
+          ))}
       </div>
     </details>
   )
@@ -2095,6 +2115,14 @@ function ResultNavigation({ results, id, busy }: { results: DirectoryResults; id
 
 function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplicate: boolean) => void }) {
   const { data, billing, close, log, results } = ctx
+  const canEdit = can(data, 'bonds.edit')
+  const canEditNotes = can(data, 'notes.edit')
+  const canEditParties = can(data, 'parties.edit')
+  const canViewBilling = can(data, 'billing.read')
+  const canViewFiles = can(data, 'files.read')
+  const canViewHistory = can(data, 'audit.read')
+  const canProcess =
+    (b.status === 'Open' && can(data, 'bonds.renew')) || (b.status === 'Unissued' && can(data, 'bonds.issue'))
   const uploads = useStaffUploads(ctx, b)
   const [uploading, setUploading] = useState(false)
   const [tab, setTab] = useState<Tab>('Overview')
@@ -2129,10 +2157,16 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
   const importedNotes = new Set(notes.map((n) => n.legacyIndex))
   const archivedOnly = source?.notes?.filter((_, i) => !importedNotes.has(i))
   const noteCount = notes.length + (archivedOnly?.length || 0)
-  const samples = data.demo && !data.staging ? sampleDocumentCount(b) : 0
-  const stored = data.demo && !canWrite(ctx) ? 0 : data.documents.filter((d) => d.bondId === b.id).length
+  const samples = canViewFiles && data.demo && !data.staging ? sampleDocumentCount(b) : 0
+  const stored =
+    data.demo && data.user.role === 'Viewer' ? 0 : data.documents.filter((d) => d.bondId === b.id).length
   const fileCount = uploads.enabled ? stored : samples + stored
-  const canEdit = canWrite(ctx)
+  const visibleTabs = tabs.filter((t) => {
+    if (t === 'Ledger') return canViewBilling
+    if (t === 'Files') return canViewFiles
+    if (t === 'History') return canViewHistory
+    return t !== 'Source' || !!source
+  })
   const show = (t: Tab) => {
     setTab(t)
     void log('Viewed bond ' + t.toLowerCase(), nameOf(b), b.id)
@@ -2160,12 +2194,13 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
     void log('Opened bond invoices', nameOf(b), b.id)
     billing(b.id)
   }
-  const sampleActions = data.demo && !data.staging && (data.user.role === 'Viewer' || uploads.enabled)
+  const sampleActions =
+    data.demo && !data.staging && (data.user.role === 'Viewer' || data.user.role === 'Staff' || !!data.access)
   function printStatement() {
     void log('Previewed sample bond statement', nameOf(b), b.id)
     setPrinting(true)
   }
-  const statement = sampleActions && printing && (
+  const statement = sampleActions && canViewBilling && printing && (
     <div className="bs-statement">
       <header>
         <strong>Bond Services</strong>
@@ -2233,7 +2268,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
       title="Notes"
       icon={<NotebookPen />}
       action={
-        canEdit && (
+        canEditNotes && (
           <button
             className="btn small"
             onClick={() => {
@@ -2256,7 +2291,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
             <small>{/^\d{4}-\d{2}-\d{2}$/.test(n.at) ? date(n.at) : stamp(n.at)}</small>
             {n.legacyIndex !== undefined && !n.tag && <span className="badge">Imported</span>}
             {n.tag && <span className="badge">{n.tag}</span>}
-            {canEdit && (
+            {canEditNotes && (
               <div>
                 <button
                   className="icon-btn"
@@ -2310,12 +2345,12 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
           </div>
           <span className="muted">{[b.type, b.office].filter(Boolean).join(' · ')}</span>
         </div>
-        {sampleActions && (
+        {sampleActions && (canViewFiles || canViewBilling || canViewHistory) && (
           <SampleActions
             opened={() => void log('Opened bond actions', nameOf(b), b.id)}
             commands={[
-              ['Scanned Files', <Paperclip />, () => show('Files')],
-              [
+              canViewFiles && ['Scanned Files', <Paperclip />, () => show('Files')],
+              samples > 0 && [
                 'Email Files',
                 <Mail />,
                 () => {
@@ -2323,8 +2358,8 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                   setEmailRequested(true)
                 },
               ],
-              ['Print statement', <Printer />, printStatement],
-              [
+              canViewBilling && ['Print statement', <Printer />, printStatement],
+              samples > 0 && [
                 'Print package',
                 <FileText />,
                 () => {
@@ -2332,8 +2367,8 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                   void log('Previewed sample package', nameOf(b), b.id)
                 },
               ],
-              ['View invoices', <DollarSign />, viewLedger],
-              ['View history', <History />, () => show('History')],
+              canViewBilling && ['View invoices', <DollarSign />, viewLedger],
+              canViewHistory && ['View history', <History />, () => show('History')],
             ]}
           />
         )}
@@ -2342,7 +2377,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
       {results && (
         <ResultNavigation results={results} id={b.id} busy={uploading || !!uploads.progress || pinning} />
       )}
-      {packet && (
+      {packet && canViewFiles && (
         <Layer label="Print package" close={() => setPacket(false)}>
           <div className="bs-top">
             <h2>Print package</h2>
@@ -2371,15 +2406,13 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
         </Layer>
       )}
       <div className="bs-tabs">
-        {tabs
-          .filter((t) => t !== 'Source' || source)
-          .map((t) => (
-            <button key={t} aria-current={tab === t ? 'page' : undefined} onClick={() => show(t)}>
-              {t}
-              {t === 'Notes' && noteCount > 0 && <span>{noteCount}</span>}
-              {t === 'Files' && fileCount > 0 && <span>{fileCount}</span>}
-            </button>
-          ))}
+        {visibleTabs.map((t) => (
+          <button key={t} aria-current={tab === t ? 'page' : undefined} onClick={() => show(t)}>
+            {t}
+            {t === 'Notes' && noteCount > 0 && <span>{noteCount}</span>}
+            {t === 'Files' && fileCount > 0 && <span>{fileCount}</span>}
+          </button>
+        ))}
       </div>
       <div className="bs-pad" key={tab}>
         {tab === 'Overview' && (
@@ -2391,9 +2424,9 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                   <strong>{source.scenario || 'Imported bond'}</strong>
                   <p>
                     Source ID {source.legacyId}
-                    {noPostedBalance ? ' · No posted balance' : ''}
+                    {canViewBilling && noPostedBalance ? ' · No posted balance' : ''}
                   </p>
-                  {source.extra?.['Account status'] && (
+                  {canViewBilling && source.extra?.['Account status'] && (
                     <p>
                       Source account · {source.extra['Account status']}
                       {source.extra['Current due'] && ' · Current due ' + source.extra['Current due']}
@@ -2414,29 +2447,33 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                 <span>Premium</span>
                 <strong>{premium}</strong>
               </div>
-              <button onClick={() => show('Ledger')}>
-                <span>
-                  {source ? 'Posted balance' : 'Balance'} <ArrowUpRight size={13} />
-                </span>
-                <strong>{noPostedBalance ? '—' : money(outstanding / 100)}</strong>
-              </button>
+              {canViewBilling && (
+                <button onClick={() => show('Ledger')}>
+                  <span>
+                    {source ? 'Posted balance' : 'Balance'} <ArrowUpRight size={13} />
+                  </span>
+                  <strong>{noPostedBalance ? '—' : money(outstanding / 100)}</strong>
+                </button>
+              )}
             </div>
             {uploads.enabled && (
               <div className="sf-overview">
                 <button className="bs-link" onClick={() => show('Files')}>
                   <Paperclip size={16} /> Scanned Files ({stored}) <ArrowUpRight size={14} />
                 </button>
-                <button
-                  className="btn primary small"
-                  disabled={!!uploads.progress}
-                  onClick={() => {
-                    show('Files')
-                    uploads.choose()
-                  }}
-                >
-                  <Upload /> {uploads.progress ? 'Uploading…' : 'Upload files'}
-                </button>
-                <small>Encrypted demo storage. Use fictional documents only.</small>
+                {uploads.canUpload && (
+                  <button
+                    className="btn primary small"
+                    disabled={!!uploads.progress}
+                    onClick={() => {
+                      show('Files')
+                      uploads.choose()
+                    }}
+                  >
+                    <Upload /> {uploads.progress ? 'Uploading…' : 'Upload files'}
+                  </button>
+                )}
+                {uploads.canUpload && <small>Encrypted demo storage. Use fictional documents only.</small>}
               </div>
             )}
             <SampleTransaction ctx={ctx} bond={b} />
@@ -2452,7 +2489,14 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                   ['Day file', b.dayFile],
                   ...(data.demo
                     ? ([
-                        ['Account status', accountStatusFor(b, data) + (b.accountStatus ? '' : ' · Auto')],
+                        ...(canViewBilling
+                          ? [
+                              [
+                                'Account status',
+                                accountStatusFor(b, data) + (b.accountStatus ? '' : ' · Auto'),
+                              ],
+                            ]
+                          : []),
                         ['Number of terms', b.terms || 1],
                         ['Multi-year discount', (b.discount || 0) + '%'],
                       ] as [string, ReactNode][])
@@ -2497,9 +2541,11 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
               />
             </Section>
             {noteList}
-            <button className="bs-link" onClick={() => show('History')}>
-              <Clock3 size={14} /> Updated {stamp(b.updatedAt)}
-            </button>
+            {canViewHistory && (
+              <button className="bs-link" onClick={() => show('History')}>
+                <Clock3 size={14} /> Updated {stamp(b.updatedAt)}
+              </button>
+            )}
           </>
         )}
         {tab === 'Parties' && (
@@ -2515,7 +2561,8 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                 title={role}
                 action={
                   p &&
-                  canEdit && (
+                  canEditParties &&
+                  !p.readOnly && (
                     <button
                       className="bs-link"
                       onClick={() => {
@@ -2541,7 +2588,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
             ))}
           </>
         )}
-        {tab === 'Ledger' && (
+        {canViewBilling && tab === 'Ledger' && (
           <>
             {noPostedBalance ? (
               <p className="bs-info">No invoice has been posted for this bond in this workspace.</p>
@@ -2656,7 +2703,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
             {!!archivedOnly?.length && <SourceNotes notes={archivedOnly} />}
           </>
         )}
-        {tab === 'Files' && (
+        {canViewFiles && tab === 'Files' && (
           <>
             {source && <SourceFiles files={source.files} />}
             {uploads.enabled && <StaffScans ctx={ctx} bond={b} queue={uploads} />}
@@ -2666,30 +2713,34 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                 ctx={ctx}
                 bond={b}
                 emailRequested={emailRequested}
-                saveExamples={uploads.enabled ? uploads.upload : undefined}
+                saveExamples={uploads.canUpload ? uploads.upload : undefined}
                 saving={!!uploads.progress}
                 onEmailReady={() => setEmailRequested(false)}
               />
             )}
-            {!uploads.enabled && (!data.demo || canEdit) && (
+            {!uploads.enabled && (!data.demo || data.user.role !== 'Viewer') && (
               <AttachmentList ctx={ctx} bondId={b.id} busy={uploading} setBusy={setUploading} />
             )}
           </>
         )}
-        {tab === 'Source' && source && <SourceRecord source={source} />}
-        {tab === 'History' && <HistoryList ctx={ctx} bondId={b.id} />}
+        {tab === 'Source' && source && <SourceRecord source={source} ctx={ctx} />}
+        {canViewHistory && tab === 'History' && <HistoryList ctx={ctx} bondId={b.id} />}
       </div>
-      {canEdit && (
+      {(canEdit || canProcess) && (
         <div className="bs-foot">
-          <button className="btn" onClick={() => edit(true)}>
-            <Copy size={15} />
-            Duplicate
-          </button>
-          <button className="btn" onClick={() => edit(false)}>
-            <Pencil size={15} />
-            Edit bond
-          </button>
-          {['Open', 'Unissued'].includes(b.status) && (
+          {canEdit && officeNames(data, true).length > 0 && (
+            <button className="btn" onClick={() => edit(true)}>
+              <Copy size={15} />
+              Duplicate
+            </button>
+          )}
+          {canEdit && (
+            <button className="btn" onClick={() => edit(false)}>
+              <Pencil size={15} />
+              Edit bond
+            </button>
+          )}
+          {canProcess && (
             <button
               className="btn primary"
               onClick={() => {
@@ -2717,12 +2768,12 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
           close={() => setFlow(null)}
           saved={() => {
             setFlow(null)
-            show(flow.flags.includes('No invoice') ? 'Overview' : 'Ledger')
+            show(!canViewBilling || flow.flags.includes('No invoice') ? 'Overview' : 'Ledger')
           }}
         />
       )}
-      {note && <NoteEditor ctx={ctx} initial={note} close={() => setNote(null)} />}
-      {contact && (
+      {canEditNotes && note && <NoteEditor ctx={ctx} initial={note} close={() => setNote(null)} />}
+      {canEditParties && contact && !contact.readOnly && (
         <PartyEditor
           ctx={ctx}
           initial={contact}

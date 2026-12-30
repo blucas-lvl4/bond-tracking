@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useRef, useCallback, useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowLeftRight,
@@ -24,6 +24,7 @@ import {
   RefreshCw,
   Search,
   Settings2,
+  ShieldCheck,
   Sun,
   Users,
   X,
@@ -34,8 +35,12 @@ import '@fontsource/inter/latin-500.css'
 import '@fontsource/inter/latin-600.css'
 import '@fontsource/inter/latin-700.css'
 import './styles.css'
-import { offices, type Context, type Data, type Log, type Save } from './types'
+import { type Context, type Data, type Log, type Save } from './types'
 import {
+  can,
+  officeNames,
+  previewId,
+  setPreview,
   date,
   daysLeft,
   indexData,
@@ -54,6 +59,7 @@ import { Imports } from './Imports'
 import { SampleMigration } from './SampleMigration'
 import { Phone } from './Phone'
 
+const Administration = lazy(async () => ({ default: (await import('./Administration')).Administration }))
 const nav = {
   Workspace: { Overview: LayoutDashboard, Bonds: FileBadge, Renewals: CalendarClock, 'Bond parties': Users },
   Finance: { Invoices: ReceiptText, Accounting: BookOpenText, Reports: ChartNoAxesCombined },
@@ -61,6 +67,7 @@ const nav = {
     'Migration progress': ArrowLeftRight,
     'Audit log': History,
     Maintenance: Settings2,
+    Administration: ShieldCheck,
     Imports: FileInput,
   },
 } as const
@@ -74,11 +81,43 @@ type Page =
   | 'Reports'
   | 'Audit log'
   | 'Maintenance'
+  | 'Administration'
   | 'Imports'
   | 'Migration progress'
 const pages = Object.values(nav).flatMap((group) => Object.keys(group)) as Page[]
 const route = () => location.hash.slice(1).replaceAll('-', ' ')
 const current = () => pages.find((p) => p.toLowerCase() === route()) || 'Overview'
+function canVisit(data: Data | undefined, page: Page) {
+  if (!data) return false
+  switch (page) {
+    case 'Administration':
+      return !!data.admin
+    case 'Audit log':
+      return can(data, 'audit.read')
+    case 'Reports':
+      return can(data, 'reports.read')
+    case 'Invoices':
+    case 'Accounting':
+      return can(data, 'billing.read')
+    case 'Imports':
+      return data.staging && data.user.role === 'Administrator'
+    case 'Migration progress':
+      return (
+        data.demo &&
+        !data.staging &&
+        ['Viewer', 'Staff'].includes(data.user.role) &&
+        can(data, 'files.read') &&
+        can(data, 'billing.read')
+      )
+    default:
+      return true
+  }
+}
+function switchProfile(id: string) {
+  setPreview(id)
+  history.replaceState(null, '', id ? '#overview' : '#administration')
+  location.reload()
+}
 function Finder({
   data,
   openBond,
@@ -124,7 +163,15 @@ function Finder({
               autoFocus
               type="search"
               value={q}
-              placeholder="Search by bond, party, invoice, case or filename"
+              placeholder={[
+                'Search by bond',
+                'party',
+                'case',
+                can(data, 'billing.read') && 'invoice',
+                can(data, 'files.read') && 'filename',
+              ]
+                .filter(Boolean)
+                .join(', ')}
               onChange={(e) => {
                 query(e.target.value)
                 choose(0)
@@ -191,7 +238,7 @@ function Finder({
 
 function App() {
   const [data, setData] = useState<Data>(),
-    [page, setPage] = useState<Page>(current),
+    [requestedPage, setPage] = useState<Page>(current),
     [office, scope] = useState('')
   const [toast, tell] = useState<{ text: string; error?: boolean }>(),
     [error, fail] = useState(''),
@@ -203,8 +250,13 @@ function App() {
     [light, theme] = useState(() => localStorage.getItem('bond-theme') === 'light')
   const [collapsed, collapse] = useState(false),
     [menu, toggleMenu] = useState(false)
+  const page = canVisit(data, requestedPage) ? requestedPage : 'Overview'
+  const firstLoad = useRef(true)
   const load = useCallback(async () => {
     const d = await request<Data>('data')
+    const home = firstLoad.current ? d.access?.homeOffice : undefined
+    firstLoad.current = false
+    scope((previous) => home ?? (officeNames(d).includes(previous) ? previous : ''))
     setData(d)
     fail('')
   }, [])
@@ -220,6 +272,7 @@ function App() {
     try {
       await load()
     } catch (e) {
+      setData((previous) => (previewId() || previous?.access ? undefined : previous))
       fail((e as Error).message)
     } finally {
       spin(false)
@@ -298,6 +351,11 @@ function App() {
         {error ? (
           <>
             <p>{error}</p>
+            {previewId() && (
+              <button className="btn primary" onClick={() => switchProfile('')}>
+                Exit preview
+              </button>
+            )}
             <button className="btn" onClick={refresh}>
               Try again
             </button>
@@ -332,7 +390,16 @@ function App() {
   function newBond() {
     openBond('new')
   }
-  const canImport = data.staging && data.user.role === 'Administrator'
+  async function preview(id: string) {
+    const person = data?.admin?.users.find((u) => u.id === id) || data?.access
+    if (person)
+      await log(
+        id ? 'Started demo access preview' : 'Exited demo access preview',
+        person.name + ' (' + person.id + ')',
+      )
+    switchProfile(id)
+  }
+  const canImport = canVisit(data, 'Imports')
   const hostedDemo = data.demo && !data.staging && ['Viewer', 'Staff'].includes(data.user.role)
   const editingDemo = hostedDemo && data.user.role === 'Staff'
   const ctx: Context = { data, save, log, openBond, office }
@@ -360,8 +427,10 @@ function App() {
     <label className="office">
       <Building2 size={16} />
       <select aria-label="Office" value={office} onChange={(e) => changeOffice(e.target.value)}>
-        <option value="">All offices</option>
-        {offices.map((n) => (
+        <option value="">
+          {data.access && !data.access.allOffices ? 'All assigned offices' : 'All offices'}
+        </option>
+        {officeNames(data).map((n) => (
           <option key={n}>{n}</option>
         ))}
       </select>
@@ -385,8 +454,7 @@ function App() {
             <div key={group} className="nav-block">
               <h3>{group}</h3>
               {(Object.entries(items) as [Page, LucideIcon][])
-                .filter(([p]) => p !== 'Imports' || canImport)
-                .filter(([p]) => p !== 'Migration progress' || hostedDemo)
+                .filter(([p]) => canVisit(data, p))
                 .map(([p, Icon]) => (
                   <button
                     key={p}
@@ -423,11 +491,19 @@ function App() {
             </button>
           )}
           <div className="account">
-            <span className="avatar">{initials(data.user.name)}</span>
+            <span className="avatar">{initials(data.access?.name || data.user.name)}</span>
             <div>
-              <strong>{data.user.name}</strong>
+              <strong>{data.access?.name || data.user.name}</strong>
               {data.demo && <span className="demo-tag">Demo</span>}
-              <small>{editingDemo ? 'Demo editor' : data.user.role}</small>
+              <small>
+                {data.access
+                  ? data.access.preview
+                    ? 'Access preview'
+                    : 'Demo profile'
+                  : editingDemo
+                    ? 'Demo editor'
+                    : data.user.role}
+              </small>
             </div>
           </div>
         </div>
@@ -448,11 +524,13 @@ function App() {
           <span className="divider" />
           <button className="global-search" aria-label="Quick search" onClick={() => open('search')}>
             <Search size={17} />
-            <span>Search bonds, parties, invoices…</span>
+            <span>
+              {can(data, 'billing.read') ? 'Search bonds, parties, invoices…' : 'Search bonds and parties…'}
+            </span>
             <kbd>⌘ K</kbd>
           </button>
           <div className="utilities">
-            {editingDemo && (
+            {editingDemo && !data.access && (
               <button
                 type="button"
                 className="demo-mode"
@@ -463,7 +541,9 @@ function App() {
                 <span>Editable demo</span>
               </button>
             )}
-            {page !== 'Overview' && !['Maintenance', 'Audit log', 'Imports'].includes(page) && officePicker}
+            {page !== 'Overview' &&
+              !['Maintenance', 'Audit log', 'Imports', 'Administration'].includes(page) &&
+              officePicker}
             {data.staging ? (
               <span className="stage-tag" title="Isolated workspace · No outbound calling or billing">
                 Staging
@@ -503,14 +583,40 @@ function App() {
           </div>
         </header>
         <main>
+          {data.access && (
+            <div className="access-banner" role="status">
+              <ShieldCheck size={21} />
+              <div>
+                <strong>
+                  {data.access.preview ? 'Previewing access for ' : 'Signed in as '}
+                  {data.access.name}
+                </strong>
+                <p>
+                  {data.access.roles.join(' + ')} ·{' '}
+                  {data.access.allOffices ? 'All offices' : data.access.offices.join(', ')} ·{' '}
+                  {data.access.permissions.some((p) => !p.endsWith('.read'))
+                    ? 'Changes save to sample data.'
+                    : 'Read-only access'}
+                </p>
+              </div>
+              {data.access.preview && (
+                <button className="btn" onClick={() => preview('')}>
+                  Exit preview
+                </button>
+              )}
+            </div>
+          )}
+          {page === 'Administration' && data.admin && (
+            <Suspense fallback={<p>Loading administration…</p>}>
+              <Administration ctx={ctx} preview={preview} />
+            </Suspense>
+          )}
           {error && <p className="danger">Refresh failed. {error}</p>}
           {page === 'Imports' && canImport && <Imports {...ctx} reload={load} />}
           {page === 'Migration progress' && hostedDemo && (
             <SampleMigration {...ctx} index={index} key={office} />
           )}
-          {(page === 'Overview' ||
-            (page === 'Imports' && !canImport) ||
-            (page === 'Migration progress' && !hostedDemo)) && (
+          {page === 'Overview' && (
             <>
               <div className="page-head">
                 <div>
@@ -526,7 +632,7 @@ function App() {
                 </div>
                 <div className="actions">
                   {officePicker}
-                  {data.user.role !== 'Viewer' && (
+                  {can(data, 'bonds.edit') && (
                     <button className="btn primary" onClick={newBond}>
                       <Plus />
                       New bond
@@ -593,11 +699,13 @@ function App() {
           <div className="dialog-body help">
             {data.demo && (
               <p className="demo-note">
-                {data.user.role === 'Viewer'
-                  ? 'This read-only preview uses fictional records. Your viewer access is temporary.'
-                  : editingDemo
-                    ? 'Your changes and uploaded files persist in an encrypted demo workspace shared by demo editors. Use fictional data only. The read-only viewer stays separate.'
-                    : 'This is a local demo with fictional data and a shared administrator account. Only use sample records.'}
+                {data.access
+                  ? 'Only records and actions permitted by this profile are available. Use fictional data only.'
+                  : data.user.role === 'Viewer'
+                    ? 'This read-only preview uses fictional records. Your viewer access is temporary.'
+                    : editingDemo
+                      ? 'Your changes and uploaded files persist in an encrypted demo workspace shared by demo editors. Use fictional data only. The read-only viewer stays separate.'
+                      : 'This is a local demo with fictional data and a shared administrator account. Only use sample records.'}
               </p>
             )}
             <h3>Find a record</h3>
@@ -605,7 +713,7 @@ function App() {
               Press ⌘ K or Ctrl K to search across offices. Use the arrow keys and Enter to open a bond.
               Select a chart bar to see its records.
             </p>
-            {data.user.role !== 'Viewer' && (
+            {can(data, 'bonds.edit') && can(data, 'bonds.issue') && can(data, 'bonds.renew') && (
               <>
                 <h3>Issue and renew</h3>
                 <p>
@@ -619,20 +727,38 @@ function App() {
             )}
             {data.demo && (
               <>
-                <h3>Review scanned files</h3>
-                <p>
-                  {editingDemo &&
-                    'Save a bond, then upload sample PDFs, PNGs or JPEGs up to 32 MiB each from Files. '}
-                  Open Files on a bond to inspect individual pages, download a PDF package or simulate an
-                  email. Use sample files only.
-                </p>
-                <h3>Try QuickBooks Online</h3>
-                <p>
-                  Open Invoices and connect the demo. Match a customer, sync a posted invoice, simulate
-                  sending it and reconcile a payment. The QuickBooks simulation clears on refresh. No email or
-                  payment is sent.
-                </p>
-                {hostedDemo && (
+                {data.admin && (
+                  <>
+                    <h3>Manage access</h3>
+                    <p>
+                      Open Administration to set up sample users, roles and offices. Preview a user to check
+                      their access. The protected demo login stays the same.
+                    </p>
+                  </>
+                )}
+                {can(data, 'files.read') && (
+                  <>
+                    <h3>Review scanned files</h3>
+                    <p>
+                      {editingDemo &&
+                        can(data, 'files.upload') &&
+                        'Save a bond, then upload sample PDFs, PNGs or JPEGs up to 32 MiB each from Files. '}
+                      Open Files on a bond to inspect individual pages, download a PDF package or simulate an
+                      email. Use sample files only.
+                    </p>
+                  </>
+                )}
+                {can(data, 'billing.invoice') && (
+                  <>
+                    <h3>Try QuickBooks Online</h3>
+                    <p>
+                      Open Invoices and connect the demo. Match a customer, sync a posted invoice, simulate
+                      sending it and reconcile a payment. The QuickBooks simulation clears on refresh. No
+                      email or payment is sent.
+                    </p>
+                  </>
+                )}
+                {canVisit(data, 'Migration progress') && (
                   <>
                     <h3>Trace imported records</h3>
                     <p>
@@ -653,10 +779,15 @@ function App() {
                 </p>
               </>
             )}
-            <h3>Check changes</h3>
-            <p>
-              Open Audit log for actor, timestamp, source and field changes. Look under History for one bond.
-            </p>
+            {can(data, 'audit.read') && (
+              <>
+                <h3>Check changes</h3>
+                <p>
+                  Open Audit log for actor, timestamp, source and field changes. Look under History for one
+                  bond.
+                </p>
+              </>
+            )}
           </div>
         </Dialog>
       )}

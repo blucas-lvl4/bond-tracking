@@ -1,4 +1,4 @@
-import type { Bond, Data } from './types'
+import { offices, type Bond, type Data } from './types'
 import options from './demo-options.json'
 export const { accountStatuses, mailTargets } = options
 export const money = (n: number, short = false) =>
@@ -133,12 +133,40 @@ export function downloadCSV(name: string, rows: unknown[][]) {
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
+// This per-tab option lets a demo administrator exercise a sample user's
+// permissions. A real account binding is always resolved by the server.
+const previewKey = 'bond-demo-profile'
+export const previewId = () => sessionStorage.getItem(previewKey) || ''
+export function setPreview(id: string) {
+  if (id) sessionStorage.setItem(previewKey, id)
+  else sessionStorage.removeItem(previewKey)
+}
+export function accessHeaders(): Record<string, string> {
+  const id = previewId()
+  return id ? { 'X-Demo-Profile': id } : {}
+}
+export function can(data: Data, permission: string) {
+  if (data.access) return data.access.permissions.includes(permission)
+  if (permission === 'system.manage') return !!data.admin
+  return (
+    data.user.role !== 'Viewer' ||
+    ['files.read', 'billing.read', 'reports.read', 'audit.read'].includes(permission)
+  )
+}
+export function officeNames(data: Data, activeOnly = false) {
+  if (data.access) return activeOnly ? data.access.activeOffices : data.access.offices
+  return data.admin?.offices.filter((o) => !activeOnly || o.active).map((o) => o.name) ?? offices
+}
 export async function request<T>(path: string, payload?: unknown): Promise<T> {
   const res = await fetch(
     '/api/' + path,
     payload
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }
-      : {},
+      ? {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...accessHeaders() },
+          body: JSON.stringify(payload),
+        }
+      : { headers: accessHeaders() },
   )
   if (!res.ok)
     throw new Error((await res.json().catch(() => null))?.error || 'Unable to access the workspace')

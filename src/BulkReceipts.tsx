@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Check, Download, FileSpreadsheet, Upload } from 'lucide-react'
 import type { Bill } from './Finance'
 import type { Audit, Context } from './types'
-import { date, downloadCSV, iso, request } from './common'
+import { can, date, downloadCSV, iso, request } from './common'
 import {
   columns,
   csvFields,
@@ -34,9 +34,12 @@ export function BulkReceipts({ ctx, scope, bills, close }: Props) {
     () => posted ?? (upload && previewReceipts(upload.rows, bills, settlement)),
     [upload, bills, settlement, posted],
   )
-  const allowed = ctx.data.demo && !ctx.data.staging && ctx.data.user.role === 'Staff'
+  const { data } = ctx
+  const allowed =
+    data.demo && !data.staging && (data.user.role === 'Staff' || !!data.access) && can(data, 'billing.ledger')
+  const showHistory = allowed && can(data, 'audit.read') && (!data.access || data.access.allOffices)
   useEffect(() => {
-    if (!allowed) return
+    if (!showHistory) return
     let active = true
     request<Audit[]>('audit')
       .then((events) => {
@@ -49,7 +52,7 @@ export function BulkReceipts({ ctx, scope, bills, close }: Props) {
     return () => {
       active = false
     }
-  }, [allowed, posted])
+  }, [showHistory, posted])
   if (!allowed) return null
 
   function exportRows(fileName: string, rows: unknown[][]) {
@@ -268,72 +271,74 @@ export function BulkReceipts({ ctx, scope, bills, close }: Props) {
         </section>
       )}
 
-      <section className="panel fin-list">
-        <div className="fin-toolbar">
-          <div>
-            <h2>Previous uploads</h2>
-            <small>
-              Posted demo batches across all offices. Rejection reports retain only row numbers and reasons.
-            </small>
+      {showHistory && (
+        <section className="panel fin-list">
+          <div className="fin-toolbar">
+            <div>
+              <h2>Previous uploads</h2>
+              <small>
+                Posted demo batches across all offices. Rejection reports retain only row numbers and reasons.
+              </small>
+            </div>
           </div>
-        </div>
-        {historyError ? (
-          <p className="fin-toolbar fin-error" role="alert">
-            Could not load previous uploads. Refresh to try again.
-          </p>
-        ) : !history?.length ? (
-          <p className="fin-toolbar muted">{history ? 'No batches posted yet.' : 'Loading uploads…'}</p>
-        ) : (
-          <div className="table-scroll">
-            <table aria-label="Previous uploads">
-              <thead>
-                <tr>
-                  <th>Batch</th>
-                  <th>Uploaded</th>
-                  <th>Settlement</th>
-                  <th>Status</th>
-                  <th className="fin-money">Posted</th>
-                  <th>Rejected</th>
-                </tr>
-              </thead>
-              <tbody>
-                {history.map((batch) => (
-                  <tr key={batch.id}>
-                    <td>CR-{batch.id}</td>
-                    <td>
-                      {new Date(batch.at).toLocaleString('en-US')}
-                      <small>{batch.actor}</small>
-                    </td>
-                    <td>{date(batch.settlement)}</td>
-                    <td>{batch.rejected.length ? 'Partially posted' : 'Posted'}</td>
-                    <td className="fin-money">
-                      {usd(batch.total)}
-                      <small>{batch.posted} posted</small>
-                    </td>
-                    <td>
-                      {batch.rejected.length ? (
-                        <button
-                          className="fin-link"
-                          onClick={() =>
-                            exportRows('rejections-CR-' + batch.id, [
-                              ['Row', 'Reason'],
-                              ...batch.rejected.map((r) => [r.row, reasons[r.code]]),
-                            ])
-                          }
-                        >
-                          <Download size={15} /> {batch.rejected.length} rejected
-                        </button>
-                      ) : (
-                        '0'
-                      )}
-                    </td>
+          {historyError ? (
+            <p className="fin-toolbar fin-error" role="alert">
+              Could not load previous uploads. Refresh to try again.
+            </p>
+          ) : !history?.length ? (
+            <p className="fin-toolbar muted">{history ? 'No batches posted yet.' : 'Loading uploads…'}</p>
+          ) : (
+            <div className="table-scroll">
+              <table aria-label="Previous uploads">
+                <thead>
+                  <tr>
+                    <th>Batch</th>
+                    <th>Uploaded</th>
+                    <th>Settlement</th>
+                    <th>Status</th>
+                    <th className="fin-money">Posted</th>
+                    <th>Rejected</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+                </thead>
+                <tbody>
+                  {history.map((batch) => (
+                    <tr key={batch.id}>
+                      <td>CR-{batch.id}</td>
+                      <td>
+                        {new Date(batch.at).toLocaleString('en-US')}
+                        <small>{batch.actor}</small>
+                      </td>
+                      <td>{date(batch.settlement)}</td>
+                      <td>{batch.rejected.length ? 'Partially posted' : 'Posted'}</td>
+                      <td className="fin-money">
+                        {usd(batch.total)}
+                        <small>{batch.posted} posted</small>
+                      </td>
+                      <td>
+                        {batch.rejected.length ? (
+                          <button
+                            className="fin-link"
+                            onClick={() =>
+                              exportRows('rejections-CR-' + batch.id, [
+                                ['Row', 'Reason'],
+                                ...batch.rejected.map((r) => [r.row, reasons[r.code]]),
+                              ])
+                            }
+                          >
+                            <Download size={15} /> {batch.rejected.length} rejected
+                          </button>
+                        ) : (
+                          '0'
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
     </div>
   )
 }

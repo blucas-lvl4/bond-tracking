@@ -1,0 +1,86 @@
+[
+  {
+    "id": "bonds.edit",
+    "group": "Bond records",
+    "label": "Create and edit bonds",
+    "description": "Create, duplicate and update records in assigned offices."
+  },
+  {
+    "id": "bonds.issue",
+    "group": "Bond records",
+    "label": "Issue bonds",
+    "description": "Issue an unissued bond and generate the initial invoice draft."
+  },
+  {
+    "id": "bonds.renew",
+    "group": "Bond records",
+    "label": "Renew bonds",
+    "description": "Extend an open bond and generate its renewal draft."
+  },
+  {
+    "id": "notes.edit",
+    "group": "Bond records",
+    "label": "Manage notes",
+    "description": "Add, edit, tag and pin bond notes."
+  },
+  {
+    "id": "parties.edit",
+    "group": "Bond records",
+    "label": "Manage contacts",
+    "description": "Create and update parties within the assigned offices."
+  },
+  {
+    "id": "files.read",
+    "group": "Documents",
+    "label": "View files",
+    "description": "Open and download documents on accessible bonds."
+  },
+  {
+    "id": "files.upload",
+    "group": "Documents",
+    "label": "Upload files",
+    "description": "Attach scans and sample documents. Requires View files."
+  },
+  {
+    "id": "billing.read",
+    "group": "Finance",
+    "label": "View billing",
+    "description": "View invoices, ledger entries and outstanding balances."
+  },
+  {
+    "id": "billing.invoice",
+    "group": "Finance",
+    "label": "Manage invoices",
+    "description": "Create, edit and post invoice drafts. Requires View billing."
+  },
+  {
+    "id": "billing.ledger",
+    "group": "Finance",
+    "label": "Post transactions",
+    "description": "Record receipts, adjustments, corrections and refunds. Requires View billing."
+  },
+  {
+    "id": "reports.read",
+    "group": "Finance",
+    "label": "Run reports",
+    "description": "Review, print and export financial reports. Requires View billing."
+  },
+  {
+    "id": "audit.read",
+    "group": "System",
+    "label": "View audit history",
+    "description": "Inspect activity for accessible records."
+  },
+  {
+    "id": "maintenance.edit",
+    "group": "System",
+    "label": "Manage reference data",
+    "description": "Maintain shared bond types, courts and sureties. Requires all offices."
+  },
+  {
+    "id": "system.manage",
+    "group": "System",
+    "label": "Manage system access",
+    "description": "Manage sample users, roles and offices. Requires all offices and grants all permissions."
+  }
+]

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { sampleDocuments, samplePdf, type SampleDocument, type Sheet } from './sampleDocuments'
 import type { Bond, Context } from './types'
+import { can } from './common'
 
 type Props = { ctx: Context; bond: Bond }
 export type LocalPreview = { file: File; type: string }
@@ -339,7 +340,8 @@ export function SampleFiles({
   saving?: boolean
 }) {
   const files = useMemo(() => sampleDocuments(ctx.data, bond), [ctx.data, bond])
-  const staff = ctx.data.demo && !ctx.data.staging && ctx.data.user.role === 'Staff'
+  const staff = ctx.data.demo && !ctx.data.staging && (ctx.data.user.role === 'Staff' || !!ctx.data.access)
+  const canSave = staff && can(ctx.data, 'files.upload') && !!saveExamples
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('')
   const [chosen, setChosen] = useState<string[]>([])
@@ -407,7 +409,7 @@ export function SampleFiles({
         <h3>
           <Paperclip /> {staff ? 'Example PDFs' : 'Scanned Files'}
         </h3>
-        {staff && saveExamples && (
+        {canSave && (
           <button
             type="button"
             className="btn small"
@@ -440,7 +442,9 @@ export function SampleFiles({
       </div>
       {staff && (
         <p className="muted">
-          Select examples to save a copy of the current bond details in Scanned Files or simulate an email.
+          {canSave
+            ? 'Select examples to save a copy of the current bond details in Scanned Files or simulate an email.'
+            : 'Select examples to download a package or simulate an email.'}
         </p>
       )}
       <div className="sf-filters">

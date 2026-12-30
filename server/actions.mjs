@@ -1,6 +1,8 @@
 import { sampleDetails, receiptUpdate, ledgerBatch } from './demo-workflows.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { check, Problem } from './store.mjs'
+import { readAdmin, saveAdmin } from './admin.mjs'
+import { editableDemo, grantAction, resolveAccess } from './access.mjs'
 
 const offices = [
   'Los Angeles',
@@ -140,7 +142,10 @@ function record(store, user, kind, input) {
       required(row.principal, 'Principal')
       check(classes.includes(row.category), 'Choose a bond class.')
       check(statuses.includes(row.status), 'Choose a bond status.')
-      check(offices.includes(row.office), 'Choose an office.')
+      if (editableDemo(store, user)) {
+        const office = readAdmin(store).offices.find((o) => o.name === row.office)
+        check(office && (office.active || old?.office === office.name), 'Choose an active office.')
+      } else check(offices.includes(row.office), 'Choose an office.')
       check(old?.status !== 'Unissued' || row.status !== 'Open', 'Use Issue bond to open this record.')
       for (const key of ['principal', 'obligee', 'attorney', 'paralegal', 'subagent']) {
         if (row[key]) {
@@ -166,6 +171,8 @@ function record(store, user, kind, input) {
     }
     case 'party': {
       required(row.name, 'Party name')
+      if (store.demo && (old?.createdByProfile || (!old && user.access)))
+        row.createdByProfile = old?.createdByProfile || user.access.id
       check(partyRoles.includes(row.role), 'Choose a party role.')
       if (old && old.role !== row.role) {
         const linked = store.db
@@ -395,6 +402,10 @@ async function saveDocument(store, user, { bondId, name }, content) {
   try {
     return store.transaction(() => {
       ensureNew()
+      if (user.access) {
+        const access = resolveAccess(store, user, user.access.preview ? user.access.id : undefined)
+        grantAction(store, { ...user, access }, 'document', { bondId })
+      }
       return store.save(user, 'document', null, file, 'Uploaded document', file.name, bondId)
     })
   } catch (error) {
@@ -413,11 +424,18 @@ export function perform(store, user, action, input) {
     typeof action === 'string' && input && typeof input === 'object' && !Array.isArray(input),
     'Invalid request.',
   )
+  if (['adminuser', 'adminrole', 'adminoffice'].includes(action)) {
+    check(editableDemo(store, user), 'Demo system administration is unavailable.', 403)
+    grantAction(store, user, action, input)
+    return saveAdmin(store, user, action, input)
+  }
   if (action === 'document') {
     requireWriter(user)
+    grantAction(store, user, action, input)
     return upload(store, user, input)
   }
   return store.transaction(() => {
+    grantAction(store, user, action, input)
     if (action === 'log') {
       const bondId = string(input.bondId ?? '', 'bond ID')
       if (bondId) store.read('bond', bondId)
@@ -441,7 +459,13 @@ export function perform(store, user, action, input) {
       const rejected = []
       let priorReceipts
       if (bulk !== undefined) {
-        check(store.demo && !store.staging && user.role === 'Staff', 'Demo editor required.', 403)
+        check(
+          store.demo &&
+            !store.staging &&
+            (user.role === 'Staff' || (user.role === 'Administrator' && user.access)),
+          'Demo editor required.',
+          403,
+        )
         check(bulk && Array.isArray(bulk.rejected), 'Missing Bulk CR review.')
         date(bulk.settlement, 'settlement')
         const count = input.entries.length + bulk.rejected.length

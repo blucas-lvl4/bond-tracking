@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import type { Audit, Bond, Context } from './types'
 import {
+  can,
   active,
   date,
   daysLeft,
@@ -564,6 +565,7 @@ export function Dashboard(props: Props) {
     let pending = true
     setEvents([])
     fail(false)
+    if (!can(data, 'audit.read')) return
     request<Recent[]>('recent?office=' + encodeURIComponent(office))
       .then((rows) => {
         if (pending) setEvents(rows)
@@ -576,6 +578,19 @@ export function Dashboard(props: Props) {
     }
   }, [data, office])
   const bonds = useMemo(() => data.bonds.filter((b) => !office || b.office === office), [office, data])
+  const showAudit = can(data, 'audit.read')
+  const events = showAudit
+    ? recent
+    : [...bonds]
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .slice(0, 6)
+        .map((b) => ({
+          id: b.id,
+          bondId: b.id,
+          action: b.number || b.type,
+          actor: b.office,
+          at: b.updatedAt,
+        }))
   const upcoming = bonds
     .filter((b) => renewal(b, renewalWindow(data)))
     .sort((a, b) => a.anniversary.localeCompare(b.anniversary))
@@ -644,12 +659,14 @@ export function Dashboard(props: Props) {
         </section>
         <section className="panel dash-card recent">
           <div className="card-title">
-            <h2>Recent activity</h2>
-            <button className="text-link" onClick={() => navigate('Audit log')}>
-              View all <ArrowRight size={14} />
-            </button>
+            <h2>{showAudit ? 'Recent activity' : 'Recently updated bonds'}</h2>
+            {showAudit && (
+              <button className="text-link" onClick={() => navigate('Audit log')}>
+                View all <ArrowRight size={14} />
+              </button>
+            )}
           </div>
-          {recent.map((e) => {
+          {events.map((e) => {
             const age = Math.max(0, (Date.now() - Date.parse(e.at)) / 60000)
             const k = /issued|renewed/i.test(e.action)
               ? 1
@@ -667,7 +684,8 @@ export function Dashboard(props: Props) {
                 <span>
                   <b>{e.action}</b>
                   <small>
-                    {index.bonds.get(e.bondId)?.number} · {e.actor}
+                    {showAudit ? index.bonds.get(e.bondId)?.number : index.bonds.get(e.bondId)?.status} ·{' '}
+                    {e.actor}
                   </small>
                 </span>
                 <time title={new Date(e.at).toLocaleString()}>
@@ -682,7 +700,7 @@ export function Dashboard(props: Props) {
               </button>
             )
           })}
-          {!recent.length && (
+          {!events.length && (
             <p className="empty">
               {unavailable
                 ? 'Could not load recent activity. Refresh to retry.'

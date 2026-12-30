@@ -13,9 +13,37 @@ import {
 } from 'lucide-react'
 import { EmailFiles, FilePreview, scanType, type LocalPreview } from './SampleFiles'
 import type { Bond, Context, DocumentMeta } from './types'
+import { accessHeaders, can } from './common'
 
 const limit = 32 * 1024 * 1024
-const downloadUrl = (id: string) => '/api/documents/' + encodeURIComponent(id)
+async function readDocument(file: DocumentMeta) {
+  const response = await fetch('/api/documents/' + encodeURIComponent(file.id), {
+    headers: accessHeaders(),
+    mode: 'same-origin',
+    credentials: 'same-origin',
+    redirect: 'error',
+    cache: 'no-store',
+  })
+  if (response.status !== 200) throw new Error()
+  const blob = await response.blob()
+  if (blob.size !== file.size) throw new Error()
+  return blob
+}
+
+export async function downloadDocument(file: DocumentMeta, setError: (message: string) => void) {
+  setError('')
+  try {
+    const blob = await readDocument(file)
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = file.name
+    a.click()
+    window.setTimeout(() => URL.revokeObjectURL(a.href), 30000)
+  } catch {
+    setError('Unable to download this file. Refresh the list and try again.')
+  }
+}
+
 function encoded(file: File) {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
@@ -40,7 +68,10 @@ async function matchingType(file: File) {
 // Keep the queue in the bond drawer so a tab change does not lose upload state.
 // Only records returned by the server populate the saved list.
 export function useStaffUploads(ctx: Context, bond: Bond) {
-  const enabled = ctx.data.demo && !ctx.data.staging && ctx.data.user.role === 'Staff'
+  const { data } = ctx
+  const enabled =
+    data.demo && !data.staging && (data.user.role === 'Staff' || !!data.access) && can(data, 'files.read')
+  const canUpload = enabled && can(data, 'files.upload')
   const picker = useRef<HTMLInputElement>(null)
   const sending = useRef(false)
   const [progress, setProgress] = useState<{ current: number; total: number }>()
@@ -48,7 +79,7 @@ export function useStaffUploads(ctx: Context, bond: Bond) {
   const [saved, setSaved] = useState<string[]>([])
   const log = (action: string, target: string) => void ctx.log(action, target, bond.id)
   async function upload(files: File[]) {
-    if (!enabled || sending.current) return
+    if (!canUpload || sending.current) return
     setSaved([])
     setIssues([])
     if (!files.length) {
@@ -91,11 +122,11 @@ export function useStaffUploads(ctx: Context, bond: Bond) {
     }
   }
   function choose() {
-    if (!enabled || sending.current) return
+    if (!canUpload || sending.current) return
     picker.current?.click()
     log('Opened demo scan picker', 'Scanned Files')
   }
-  const input = enabled && (
+  const input = canUpload && (
     <input
       type="file"
       multiple
@@ -110,7 +141,7 @@ export function useStaffUploads(ctx: Context, bond: Bond) {
       }}
     />
   )
-  return { enabled, choose, input, progress, issues, saved, upload }
+  return { enabled, canUpload, choose, input, progress, issues, saved, upload }
 }
 
 export function StaffScans({
@@ -144,15 +175,7 @@ export function StaffScans({
     setError('')
     try {
       if (!file.size || file.size > limit) throw new Error()
-      const response = await fetch(downloadUrl(file.id), {
-        mode: 'same-origin',
-        credentials: 'same-origin',
-        redirect: 'error',
-        cache: 'no-store',
-      })
-      if (!response.ok || response.status !== 200) throw new Error()
-      const blob = await response.blob()
-      if (blob.size !== file.size) throw new Error()
+      const blob = await readDocument(file)
       const copy = new File([blob], file.name)
       const type = await matchingType(copy)
       if (!type) throw new Error()
@@ -172,66 +195,73 @@ export function StaffScans({
           <Paperclip />
           Scanned Files <span className="badge">{files.length} saved</span>
         </h3>
-        <button className="btn primary small" disabled={!!progress} onClick={queue.choose}>
-          <Upload />
-          Upload files
-        </button>
+        {queue.canUpload && (
+          <button className="btn primary small" disabled={!!progress} onClick={queue.choose}>
+            <Upload />
+            Upload files
+          </button>
+        )}
       </div>
-      <button
-        className="sf-drop"
-        data-dragging={dragging}
-        aria-disabled={!!progress}
-        onClick={queue.choose}
-        onDragOver={(e) => {
-          e.preventDefault()
-          e.dataTransfer.dropEffect = progress ? 'none' : 'copy'
-          if (!progress) setDragging(true)
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault()
-          setDragging(false)
-          if (!progress) void queue.upload(Array.from(e.dataTransfer.files))
-        }}
-      >
-        <CloudUpload size={26} />
-        <span>
-          <strong>
-            {progress
-              ? 'Saving file ' + progress.current + ' of ' + progress.total + '…'
-              : dragging
-                ? 'Release to save to this bond'
-                : 'Drop sample scans here or choose files'}
-          </strong>
-          <small>PDF, PNG or JPEG · Up to 32 MiB each</small>
-        </span>
-      </button>
-      <p className="sf-storage-note">
-        <LockKeyhole size={14} />
-        Encrypted demo storage. Use fictional documents only.
-      </p>
-      <div role="status" className="sf-upload-status">
-        {progress ? (
-          <progress value={progress.current - 1} max={progress.total} aria-label="Completed uploads" />
-        ) : (
-          received > 0 && (
-            <div className="sf-done">
-              <CheckCircle2 size={16} />
-              {received} {received === 1 ? 'file' : 'files'} saved to this bond.
+      {queue.canUpload && (
+        <>
+          <button
+            className="sf-drop"
+            data-dragging={dragging}
+            aria-disabled={!!progress}
+            onClick={queue.choose}
+            onDragOver={(e) => {
+              e.preventDefault()
+              e.dataTransfer.dropEffect = progress ? 'none' : 'copy'
+              if (!progress) setDragging(true)
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault()
+              setDragging(false)
+              if (!progress) void queue.upload(Array.from(e.dataTransfer.files))
+            }}
+          >
+            <CloudUpload size={26} />
+            <span>
+              <strong>
+                {progress
+                  ? 'Saving file ' + progress.current + ' of ' + progress.total + '…'
+                  : dragging
+                    ? 'Release to save to this bond'
+                    : 'Drop sample scans here or choose files'}
+              </strong>
+              <small>PDF, PNG or JPEG · Up to 32 MiB each</small>
+            </span>
+          </button>
+          <p className="sf-storage-note">
+            <LockKeyhole size={14} />
+            Encrypted demo storage. Use fictional documents only.
+          </p>
+          <div role="status" className="sf-upload-status">
+            {progress ? (
+              <progress value={progress.current - 1} max={progress.total} aria-label="Completed uploads" />
+            ) : (
+              received > 0 && (
+                <div className="sf-done">
+                  <CheckCircle2 size={16} />
+                  {received} {received === 1 ? 'file' : 'files'} saved to this bond.
+                </div>
+              )
+            )}
+            {!progress && saved.length > received && (
+              <p>Refresh to verify the latest uploads in the saved list.</p>
+            )}
+          </div>
+          {issues.length > 0 && (
+            <div className="sf-upload-issues" role="alert">
+              {issues.map((issue, index) => (
+                <p key={index}>{issue}</p>
+              ))}
             </div>
-          )
-        )}
-        {!progress && saved.length > received && (
-          <p>Refresh to verify the latest uploads in the saved list.</p>
-        )}
-      </div>
-      {issues.length > 0 && (
-        <div className="sf-upload-issues" role="alert">
-          {issues.map((issue, index) => (
-            <p key={index}>{issue}</p>
-          ))}
-        </div>
+          )}
+        </>
       )}
+      {!queue.canUpload && !files.length && <div className="bs-empty">No files attached.</div>}
       {error && (
         <p className="bs-error" role="alert">
           {error}
@@ -313,15 +343,15 @@ export function StaffScans({
                   </small>
                 </span>
               </button>
-              <a
-                href={downloadUrl(file.id)}
-                download={file.name}
+              <button
+                type="button"
+                onClick={() => void downloadDocument(file, setError)}
                 className="icon-btn"
                 aria-label={'Download ' + file.name}
                 title="Download saved scan"
               >
                 <Download />
-              </a>
+              </button>
             </div>
           ))}
         </div>

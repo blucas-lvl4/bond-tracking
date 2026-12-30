@@ -16,7 +16,7 @@ import {
   X,
 } from 'lucide-react'
 import type { Bond, Context, Entry, Invoice, Party } from './types'
-import { date, downloadCSV, iso } from './common'
+import { can, date, downloadCSV, iso } from './common'
 import { QuickBooks } from './QuickBooks'
 import { InvoiceBatch } from './InvoiceBatch'
 import { AccountingBatches } from './AccountingBatches'
@@ -740,7 +740,7 @@ function InvoiceDetail({
   const [busy, setBusy] = useState(false)
   const { invoice, bond, principal, recipient, entries, balance } = bill
   const draft = invoice.status === 'Draft'
-  const canEdit = ctx.data.user.role !== 'Viewer'
+  const canInvoice = can(ctx.data, 'billing.invoice')
   async function post() {
     if (
       busy ||
@@ -846,7 +846,7 @@ function InvoiceDetail({
         {draft && bond.flags.includes('No invoice') && (
           <p className="fin-error">Invoicing is disabled for this bond.</p>
         )}
-        {draft && !bond.flags.includes('No invoice') && (
+        {draft && canInvoice && !bond.flags.includes('No invoice') && (
           <p className="muted">Review the details before posting. Posted invoices cannot be edited.</p>
         )}
       </div>
@@ -858,7 +858,7 @@ function InvoiceDetail({
           </button>
         )}
         {draft ? (
-          canEdit &&
+          canInvoice &&
           !bond.flags.includes('No invoice') && (
             <>
               <button type="button" className="btn" disabled={busy} onClick={edit}>
@@ -876,7 +876,7 @@ function InvoiceDetail({
               <Printer size={16} />
               Print invoice
             </button>
-            {canEdit && (
+            {can(ctx.data, 'billing.ledger') && (
               <button type="button" className="btn primary" onClick={pay}>
                 <Plus size={16} />
                 Record entry
@@ -901,16 +901,18 @@ function ledger(posted: Bill[]) {
 }
 type FinanceProps = Context & { page: 'Invoices' | 'Accounting'; bondId: string; clearBond: () => void }
 export function Finance(props: FinanceProps) {
+  if (!can(props.data, 'billing.read')) return null
   return <FinanceView key={props.page + '-' + props.bondId} {...props} />
 }
 function FinanceView(ctx: FinanceProps) {
   const { page, bondId, clearBond, data, openBond, log } = ctx
   const { bonds, bills, posted } = useBooks(ctx, bondId)
-  const canEdit = data.user.role !== 'Viewer'
+  const canInvoice = can(data, 'billing.invoice')
+  const canPost = can(data, 'billing.ledger')
   const sample = data.demo && !data.staging
   const [quickBooks, setQuickBooks] = useState<string | null>(null)
   const accounting = page === 'Accounting'
-  const canImport = accounting && sample && data.user.role === 'Staff'
+  const canImport = accounting && sample && canPost && (data.user.role === 'Staff' || !!data.access)
   const [batchTools, setBatchTools] = useState(false)
   const [bulk, setBulk] = useState(false)
   const { print, layout } = usePrint(log)
@@ -1043,7 +1045,7 @@ function FinanceView(ctx: FinanceProps) {
     setQuickBooks(bill?.invoice.id ?? '')
     void log('Opened QuickBooks simulation', bill?.invoice.number || scope, bill?.bond.id || bondId)
   }
-  if (accounting && sample && canEdit && batchTools)
+  if (accounting && sample && canPost && batchTools)
     return (
       <AccountingBatches
         key={ctx.office}
@@ -1098,7 +1100,7 @@ function FinanceView(ctx: FinanceProps) {
           )}
         </div>
         <div className="fin-actions">
-          {sample && accounting && canEdit && (
+          {sample && accounting && canPost && (
             <button
               className="btn"
               onClick={() => {
@@ -1151,7 +1153,7 @@ function FinanceView(ctx: FinanceProps) {
               Print posted ({printable.length})
             </button>
           )}
-          {canEdit && (
+          {(accounting ? canPost : canInvoice) && (
             <button
               className="btn primary"
               disabled={accounting ? !posted.length : !bonds.some((b) => !b.flags.includes('No invoice'))}
@@ -1322,9 +1324,11 @@ function FinanceView(ctx: FinanceProps) {
             <h3>No {accounting ? 'ledger entries' : 'invoices'} found</h3>
             {filter || period || query || batch
               ? 'Try a different filter.'
-              : accounting
-                ? 'Post an invoice to start recording receipts.'
-                : 'Create a draft from an eligible bond.'}
+              : !canInvoice
+                ? 'No invoices available in this scope.'
+                : accounting
+                  ? 'Post an invoice to start recording receipts.'
+                  : 'Create a draft from an eligible bond.'}
           </div>
         )}
         <Pager count={count} page={current} setPage={setOffset} size={size} />
@@ -1354,10 +1358,10 @@ function FinanceView(ctx: FinanceProps) {
           />
         </Modal>
       )}
-      {modal === 'draft' && (
+      {canInvoice && modal === 'draft' && (
         <DraftForm ctx={ctx} bonds={bonds} existing={selected?.invoice} close={close} done={detail} />
       )}
-      {modal === 'entry' && (
+      {canPost && modal === 'entry' && (
         <EntryForm ctx={ctx} bills={posted} initial={selected} close={close} done={detail} />
       )}
       {modal === 'detail' && selected && (
@@ -1572,6 +1576,10 @@ function buildReport(
   }
 }
 export function Reports(ctx: Context) {
+  if (!can(ctx.data, 'billing.read') || !can(ctx.data, 'reports.read')) return null
+  return <ReportView {...ctx} />
+}
+function ReportView(ctx: Context) {
   const books = useBooks(ctx)
   const { print, layout } = usePrint(ctx.log)
   const sample = ctx.data.demo && !ctx.data.staging

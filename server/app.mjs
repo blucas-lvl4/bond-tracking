@@ -5,6 +5,15 @@ import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { extname, resolve, sep } from 'node:path'
 import { perform } from './actions.mjs'
+import {
+  actingUser,
+  checkBond,
+  profileHistory,
+  profileRecent,
+  requireGrant,
+  resolveAccess,
+  workspace,
+} from './access.mjs'
 import { check, Problem } from './store.mjs'
 
 const mime = {
@@ -23,6 +32,9 @@ const anonymous = { id: 'anonymous', name: 'Anonymous' }
 const jsonLimit = 44 * 1024 * 1024
 const documentPath = /^\/api\/documents\/([a-z0-9-]+)$/i
 const demoActions = new Set([
+  'adminuser',
+  'adminrole',
+  'adminoffice',
   'bond',
   'party',
   'note',
@@ -143,6 +155,12 @@ export function app(primary, authenticate, dist = 'dist', editor) {
           403,
         )
       }
+      const account = user
+      const asProfile = () => {
+        const requested = req.headers['x-demo-profile']
+        return actingUser(account, resolveAccess(store, account, requested))
+      }
+      if (route.startsWith('/api/')) user = asProfile()
       if (route === '/api/imports' || route.startsWith('/api/imports/')) {
         check(
           store.staging && !store.demo && user.role === 'Administrator',
@@ -179,6 +197,8 @@ export function app(primary, authenticate, dist = 'dist', editor) {
           holdingUpload = true
         }
         const body = await readJson(req, limit)
+        // A profile can be disabled or reassigned while an upload is arriving.
+        user = asProfile()
         const candidate =
           body?.payload?.bondId || (['bond', 'issue', 'renew'].includes(body?.action) && body?.payload?.id)
         if (typeof candidate === 'string' && candidate.length < 128) bondId = candidate
@@ -192,6 +212,7 @@ export function app(primary, authenticate, dist = 'dist', editor) {
       }
       check(['GET', 'HEAD'].includes(req.method), 'Method not allowed.', 405)
       if (route === '/api/import-index') {
+        check(!user.access, 'Index unavailable for a demo profile.', 403)
         const raw = url.searchParams.get('offset') || '0'
         check(/^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)), 'Invalid offset.')
         const offset = Number(raw)
@@ -200,28 +221,35 @@ export function app(primary, authenticate, dist = 'dist', editor) {
       }
       if (route === '/api/data') {
         store.audit(user, 'Viewed workspace', 'Bond Services')
-        return json(res, 200, store.data(user))
+        return json(res, 200, workspace(store, user))
       }
       if (route === '/api/recent') {
         const office = url.searchParams.get('office') || ''
         check(office.length <= 120, 'Invalid office.')
         store.audit(user, 'Viewed recent activity', office || 'All offices')
-        return json(res, 200, store.recent(office))
+        return json(res, 200, profileRecent(store, user.access, office))
       }
       if (route === '/api/audit') {
         bondId = url.searchParams.get('bondId') || ''
         check(bondId.length <= 128, 'Invalid bond ID.')
+        requireGrant(user.access, 'audit.read')
+        if (bondId) checkBond(store, user.access, bondId)
         const bond = bondId && store.read('bond', bondId)
         store.audit(user, 'Viewed audit log', bond ? bond.number || bond.caseNumber : 'All records', {
           bondId,
         })
-        return json(res, 200, store.history(bondId))
+        return json(res, 200, profileHistory(store, user.access, bondId))
       }
       const match = route.match(documentPath)
       if (match) {
+        requireGrant(user.access, 'files.read')
         const file = store.read('document', match[1])
         bondId = file.bondId
+        checkBond(store, user.access, bondId)
         const content = await store.vault.get(file)
+        user = asProfile()
+        requireGrant(user.access, 'files.read')
+        checkBond(store, user.access, bondId)
         check(content, 'File not found.', 404)
         store.audit(user, 'Downloaded document', file.name, {
           bondId: file.bondId,

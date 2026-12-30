@@ -10,7 +10,7 @@ This implementation models the screens and options visible in the existing track
 | Notes and files | Pinned and tagged notes, edit history, encrypted attachments, generated sample packages and print selection | Retention, scanning, legal holds and destructive actions. The demo keeps audit history and omits permanent deletion |
 | Billing | Drafts, posting, per-recipient batch review, summary and invoice printing, mock email, split receipts, CSV import, adjustments, returns, sample refunds, ledger selection and check tracking | Billing calendar, rate tables, discount calculations, bank format, short-pay rules, check controls and approval limits |
 | Reporting | Aging by cutoff, law firm and principal, issued bonds, renewals, exonerations, special notices, exceptions, receipts, ledger, summary, aged detail and five commission and surety reports | Reconcile sample calculations against approved accounting examples |
-| Administration | Bond types, terms, lead times, court assignments, county, sureties, contact details and active status. Externally managed accounts and roles | Remaining code tables, employee provisioning, office permissions and separation of duties |
+| Administration | Bond types, terms, lead times, court assignments, county, sureties, contact details and active status. [Demo users, offices, custom roles, permission matrix and access previews](administration.md) | Remaining code tables, Microsoft Entra sign-in, provisioning and approved separation of duties |
 
 ## Sample accounting rules
 
@@ -36,6 +36,6 @@ The [demo walkthrough](preview.md#search-collections-and-batch-processing) descr
 
 1. Validate the inferred rules against representative sanitized examples. Obtain a structured bond and party export with stable identifiers, plus any existing file-to-bond links. Resolve missing and repeated bond numbers. The current app requires unique nonblank bond numbers. The file importer attaches to existing records and does not convert a legacy database.
 2. Add server-side paging and scoped queries for the full workspace and audit viewer before loading a large operational dataset. The interactive app currently loads a workspace snapshot. The migration index is already paginated and contains only reconciliation fields. Benchmark with realistic volume, simultaneous editors and archive sizes.
-3. Confirm authentication, granular authorization, TLS, session policy, audit retention, upload scanning, key custody and disaster recovery. Staff and administrators currently share write permissions across all offices.
+3. Confirm authentication, granular authorization, TLS, session policy, audit retention, upload scanning, key custody and disaster recovery. Office and role enforcement here applies to demo profiles. Unbound demo operators retain all-office access. The private application still requires production authorization rules.
 4. Run the [Dropbox inventory](mapping.md) on an approved, fully synced source. Reconcile exceptions and dry-run the [importer](dropbox.md). Pilot a small batch, verify downloads, then reconcile the full transfer. Preserve source files until independent review.
 5. Reconcile historical balances, open receivables and renewals before cutover. Validate the live phone and any approved third-party connections independently.

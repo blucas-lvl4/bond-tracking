@@ -20,7 +20,7 @@ export function authenticator(filename, { preview = false, demoEditing = false, 
   const users = JSON.parse(readFileSync(filename, 'utf8'))
   check(Array.isArray(users) && users.length, 'Provide a non-empty list of users.')
   const byId = new Map()
-  for (const { id, name, role, hash, expiresAt } of users) {
+  for (const { id, name, role, hash, expiresAt, demoProfile } of users) {
     check(
       typeof id === 'string' &&
         /^[a-zA-Z0-9_.@-]{1,128}$/.test(id) &&
@@ -31,6 +31,17 @@ export function authenticator(filename, { preview = false, demoEditing = false, 
         /^scrypt-v1:[0-9a-f]{32}:[0-9a-f]{128}$/.test(hash),
       'Check user ID, name, role and password hash.',
     )
+    // A deployment can bind an expiring demo Staff login to a directory ID.
+    // Never silently treat an invalid or unsupported binding as an operator.
+    if (demoProfile !== undefined)
+      check(
+        preview &&
+          demoEditing &&
+          role === 'Staff' &&
+          typeof demoProfile === 'string' &&
+          /^[a-zA-Z0-9_-]{1,64}$/.test(demoProfile),
+        'Invalid demo profile binding.',
+      )
     let expiry = Infinity
     if (preview || expiresAt !== undefined) {
       expiry = Date.parse(expiresAt)
@@ -46,7 +57,7 @@ export function authenticator(filename, { preview = false, demoEditing = false, 
     }
     const [, salt, key] = hash.split(':')
     byId.set(id, {
-      user: { id, name, role },
+      user: { id, name, role, ...(demoProfile ? { demoProfile } : {}) },
       expiry,
       salt: Buffer.from(salt, 'hex'),
       key: Buffer.from(key, 'hex'),

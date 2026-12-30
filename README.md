@@ -24,6 +24,8 @@ Open [Bond Services](http://127.0.0.1:4287). To select a different loopback port
 
 The [protected viewer walkthrough](docs/preview.md#sample-walkthrough) also covers sample migration tracking, printable bond statements and issue and renewal projections. The [editable demo](docs/preview.md#editable-demo-walkthrough) supports saving changes and uploading fictional scans. Editors and viewers use separate encrypted workspaces.
 
+Open **System → Administration** to [manage sample users, roles, permissions and offices](docs/administration.md) or test a profile. The Microsoft 365 mapping fields are optional. SSO is disconnected.
+
 ## Storage and migration
 
 - [Publish a temporary, password-protected sample preview](docs/preview.md)
