@@ -12,6 +12,18 @@ Use only fictional information and test documents in both workspaces. Email, Qui
 4. Choose **Issue bond**, review the date and draft amount, and confirm. Choose **Renew bond** to extend the anniversary. The ledger shows separate draft invoices unless invoicing is disabled. Post a draft in Invoices and record a sample receipt in Accounting to change the internal balance. The separate QuickBooks simulation only updates its own tab's simulated balances.
 5. Check **History**, refresh and reopen the bond. All saved records, attachments and server audit events persist across sessions. See the walkthrough below for the read-only projections and other simulations.
 
+## Search, collections and batch processing
+
+All examples use the separate sample workspace. Only the Staff login can save changes on the hosted demo. Use fictional data and files only.
+
+1. In **Bonds → Filters**, combine fields across Bond, Entity, Attorney, Dates and Financial. Try a receipt reference with a payment date, or a reminder with an invoice special note. Choose **Find**, open a result and use **Previous**, **Next** or **Go to** to navigate the sorted matches. The office selector scopes the list.
+2. On **Edit bond**, set the mailing recipient, account status, invoice note and optional additional date. Automatic status uses the oldest unpaid invoice and bond status. A manual choice persists until you choose Automatic again. **Save & new** starts the next unissued bond. **Actions → Print package** prepares a printable set of sample forms. Uploaded scans stay separate.
+3. Under **Bond parties**, assign attorneys and paralegals to a specific law firm. Search contacts by bond number and filter subagents by status. In **Maintenance**, add court assignments, county and contact information, or make a court or surety inactive. Inactive choices stay visible on existing bonds.
+4. In **Invoices**, filter by batch and choose **Batch review**. Narrow by recipient and month, review the outstanding balance, print the summary or individual invoices, or simulate an email. The 120+ Daily queue includes both tagged invoices and unpaid posted invoices at least 120 days overdue. Simulations use example addresses only.
+5. In **Accounting → Bulk CR**, choose **Try sample rows** to preview accepted receipts and one unmatched row. Download the rejected CSV before leaving if you want to correct it. Posting adds only ready rows. Previous uploads show posting totals and rejection reasons. The raw file is discarded.
+6. Use **Accounting → Batch tools** to correct the reporting date of a receipt, mark a sample surety check, apply adjustments, return premiums or offset a credit balance with a sample refund. Selections persist across pages and filters. Review the complete selection before confirming. No check, payment or external message is sent.
+7. From a bond's **Ledger**, select entries and print the ledger or linked invoices, or preview the email simulation. Check **History** to compare original and corrected entries. Under **Reports**, change the aging cutoff and grouping, switch the cash receipt date basis, or compare sales, underwriter, subagent and surety estimates. The sample assumptions appear on the reports.
+
 ## Sample walkthrough
 
 1. Choose **Migration progress**. Filter by office and review linked notes, invoices, ledger entries, renewals and generated PDF counts. Open a row to inspect that bond. These totals describe the fictional workspace only. Real counts remain under Imports on the encrypted staging host.

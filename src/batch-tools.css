@@ -1,0 +1,61 @@
+.bt-batch .batch-tip {
+  padding: 0 18px 15px;
+  margin: 0;
+}
+.bt-batch .fin-toolbar {
+  align-items: end;
+}
+.bt-batch .batch-config {
+  margin-top: 16px;
+  padding: 0;
+}
+.bt-batch .batch-tabs {
+  align-items: center;
+}
+.bt-batch .batch-fill {
+  min-width: 160px;
+  flex: 1;
+}
+.bt-batch .batch-summary {
+  background: var(--soft);
+  align-items: center;
+  border-block: 1px solid var(--line);
+}
+.bt-batch .batch-summary small {
+  margin-left: auto;
+}
+.bt-batch .batch-summary span {
+  color: var(--green);
+}
+.bt-batch input.batch-amount {
+  width: 118px;
+}
+.bt-batch input[type='checkbox'] {
+  vertical-align: middle;
+  accent-color: var(--blue);
+}
+.bt-batch .field input {
+  max-width: 100%;
+}
+.bt-batch td small {
+  margin-top: 3px;
+}
+.bt-batch .table-scroll {
+  max-height: min(53vh, 700px);
+  overflow: auto;
+}
+.bt-batch .table-scroll th {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  z-index: 1;
+}
+@media (max-width: 650px) {
+  .bt-batch .fin-toolbar .field,
+  .bt-batch .fin-search,
+  .bt-batch .batch-config .btn {
+    width: 100%;
+    flex: auto;
+    min-width: 0;
+  }
+}

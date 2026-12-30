@@ -47,7 +47,7 @@ import {
   type Segment,
 } from './common'
 import { Dashboard } from './Dashboard'
-import { AuditLog, Dialog, Directory, Maintenance, useLogFilter } from './Directory'
+import { AuditLog, Dialog, Directory, Maintenance, useLogFilter, type DirectoryResults } from './Directory'
 import { Finance, Reports } from './Finance'
 import { BondPanel, Parties } from './Records'
 import { Imports } from './Imports'
@@ -336,6 +336,23 @@ function App() {
   const hostedDemo = data.demo && !data.staging && ['Viewer', 'Staff'].includes(data.user.role)
   const editingDemo = hostedDemo && data.user.role === 'Staff'
   const ctx: Context = { data, save, log, openBond, office }
+  const browseResults = data.demo && !data.staging && (page === 'Bonds' || page === 'Renewals')
+  const renderBond = (results?: DirectoryResults) =>
+    bond && (
+      <BondPanel
+        {...ctx}
+        key={bond}
+        id={bond}
+        results={results}
+        close={() => setBond('')}
+        billing={(id) => {
+          setBond('')
+          navigate('Invoices')
+          changeOffice('')
+          selectBilling(id)
+        }}
+      />
+    )
   const renewals = data.bonds.filter(
     (b) => (!office || b.office === office) && renewal(b, renewalWindow(data)),
   )
@@ -529,6 +546,8 @@ function App() {
               segment={segment}
               clearSegment={() => filter(undefined)}
               newBond={newBond}
+              changeOffice={changeOffice}
+              renderBond={browseResults && bond ? renderBond : undefined}
             />
           )}
           {page === 'Bond parties' && <Parties {...ctx} />}
@@ -545,20 +564,7 @@ function App() {
           )}
         </main>
       </div>
-      {bond && (
-        <BondPanel
-          {...ctx}
-          key={bond}
-          id={bond}
-          close={() => setBond('')}
-          billing={(id) => {
-            setBond('')
-            navigate('Invoices')
-            changeOffice('')
-            selectBilling(id)
-          }}
-        />
-      )}
+      {!browseResults && renderBond()}
       {(dialog === 'search' || dialog === 'alerts') && (
         <Finder
           {...ctx}

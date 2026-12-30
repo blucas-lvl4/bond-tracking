@@ -1,3 +1,4 @@
+import { sampleDetails, receiptUpdate, ledgerBatch } from './demo-workflows.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { check, Problem } from './store.mjs'
 
@@ -125,6 +126,7 @@ function record(store, user, kind, input) {
     const max = key === 'text' ? 20000 : key === 'description' ? 4000 : 500
     row[key] = string(input[key] ?? '', key, max)
   }
+  sampleDetails(store, kind, row, input, old, { string, date })
   let label = (old ? 'Updated ' : 'Created ') + kind
   let target = row.name
   let bondId = row.bondId
@@ -230,6 +232,10 @@ function record(store, user, kind, input) {
       const invoice = store.read('invoice', row.invoiceId)
       check(invoice.status === 'Posted', 'Post this invoice before recording a payment.')
       check(['Receipt', 'Adjustment', 'Return premium'].includes(row.kind), 'Invalid ledger entry type.')
+      if (store.demo && !store.staging) {
+        row.postedBy = user.name
+        row.postedById = user.id
+      }
       const adjustment = row.kind === 'Adjustment'
       row.amount = money(input.amount, 'ledger amount', adjustment)
       required(row.amount, 'A nonzero amount')
@@ -305,7 +311,9 @@ function lifecycle(store, user, action, input) {
       status: 'Draft',
       issued,
       due: renewal ? old.anniversary || issued : issued,
-      description: (renewal ? 'Renewal premium · ' : 'Initial premium · ') + bond.number,
+      description:
+        (store.demo && bond.description) ||
+        (renewal ? 'Renewal premium · ' : 'Initial premium · ') + bond.number,
       batch: renewal ? 'Monthly' : 'Daily',
     })
   }
@@ -420,22 +428,106 @@ export function perform(store, user, action, input) {
       return ''
     }
     requireWriter(user)
+    if (action === 'receiptupdate') return receiptUpdate(store, user, input, { string, date })
+    if (action === 'ledgerbatch')
+      return ledgerBatch(store, user, input, { record, date, string, money, cents })
     if (action === 'renew' || action === 'issue') return lifecycle(store, user, action, input)
     if (action === 'receipts') {
       check(
         Array.isArray(input.entries) && input.entries.length && input.entries.length <= 500,
         'Include 1 to 500 receipts per batch.',
       )
+      const bulk = input.bulkCR
+      const rejected = []
+      let priorReceipts
+      if (bulk !== undefined) {
+        check(store.demo && !store.staging && user.role === 'Staff', 'Demo editor required.', 403)
+        check(bulk && Array.isArray(bulk.rejected), 'Missing Bulk CR review.')
+        date(bulk.settlement, 'settlement')
+        const count = input.entries.length + bulk.rejected.length
+        check(count <= 500, 'Include up to 500 rows per file.')
+        // Keep only row numbers and known reasons, never the file or rejected values.
+        const codes = new Set([
+          'columns',
+          'invoice',
+          'draft',
+          'bond',
+          'amount',
+          'reference',
+          'text',
+          'duplicate',
+          'recorded',
+          'balance',
+          'total',
+        ])
+        const rows = new Set()
+        for (const issue of bulk.rejected) {
+          check(
+            Number.isInteger(issue?.row) &&
+              issue.row >= 2 &&
+              issue.row <= count + 1 &&
+              !rows.has(issue.row) &&
+              codes.has(issue.code),
+            'Invalid rejected row.',
+          )
+          rows.add(issue.row)
+          rejected.push({ row: issue.row, code: issue.code })
+        }
+        priorReceipts = store.db.prepare(
+          `SELECT body->>'reference' AS reference FROM active_records
+           WHERE kind='entry' AND body->>'invoiceId'=? AND body->>'kind'='Receipt'`,
+        )
+      }
       let firstId
+      let totalCents = 0
       for (const entry of input.entries) {
         check(entry?.kind === 'Receipt', 'Only receipts can be posted together.')
+        if (bulk) {
+          const invoice = store.read('invoice', entry.invoiceId)
+          check(invoice.number === entry.invoiceNumber, 'Invoice number mismatch.', 409)
+          if (entry.bondNumber)
+            check(
+              store.read('bond', invoice.bondId).number === entry.bondNumber,
+              'Bond number mismatch.',
+              409,
+            )
+          check(
+            entry.date === bulk.settlement && entry.depositDate === bulk.settlement,
+            'Settlement date mismatch.',
+          )
+          const reference = string(entry.reference, 'payment reference', 120)
+          required(reference, 'Payment reference')
+          const payer = string(entry.paidBy ?? '', 'payer', 120)
+          check(!/[\x00-\x1f]/.test(reference + payer), 'Use plain text for payment fields.')
+          for (const prior of priorReceipts.iterate(invoice.id))
+            check(
+              prior.reference.trim().toUpperCase() !== reference.toUpperCase(),
+              'Receipt reference already used on this invoice.',
+              409,
+            )
+          totalCents += cents(money(entry.amount, 'receipt amount'))
+          check(Number.isSafeInteger(totalCents), 'Split this batch into smaller totals.')
+        }
         const id = record(store, user, 'entry', entry)
         firstId ??= id
       }
-      store.audit(user, 'Posted receipt batch', input.entries.length + ' receipts', {
-        entityId: firstId,
-        entity: 'entry',
-      })
+      store.audit(
+        user,
+        bulk ? 'Posted Bulk CR' : 'Posted receipt batch',
+        input.entries.length + ' receipts',
+        {
+          entityId: firstId,
+          entity: 'entry',
+          changes: bulk
+            ? {
+                settlement: [null, bulk.settlement],
+                posted: [null, input.entries.length],
+                totalCents: [null, totalCents],
+                rejected: [null, rejected],
+              }
+            : {},
+        },
+      )
       return firstId
     }
     if (!Object.hasOwn(fields, action)) throw new Problem('Unknown action.')

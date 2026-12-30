@@ -1,0 +1,58 @@
+.bulk-cr > .fin-link {
+  margin-bottom: 12px;
+}
+.bulk-cr .panel + .panel {
+  margin-top: 18px;
+}
+.bulk-input,
+.bulk-cr .fin-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px;
+}
+.bulk-input p,
+.bulk-cr .fin-toolbar p {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  margin: 6px 0;
+}
+.bulk-cr .fin-toolbar > div {
+  min-width: 0;
+}
+.bulk-cr .fin-toolbar h2 + small {
+  margin-top: 5px;
+}
+.bulk-input .fin-error {
+  flex-basis: 100%;
+}
+.bulk-cr .table-scroll {
+  max-height: 430px;
+}
+.bulk-cr .table-scroll td {
+  max-width: 215px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.bulk-cr .table-scroll th {
+  position: sticky;
+  top: 0;
+}
+.bulk-ok {
+  color: var(--green);
+}
+@container finance (max-width: 490px) {
+  .bulk-input,
+  .bulk-cr .fin-toolbar {
+    padding: 14px;
+  }
+  .bulk-cr .table-scroll :is(td, th) {
+    padding: 9px;
+    min-width: 105px;
+  }
+  .bulk-cr .table-scroll :is(td, th):first-child {
+    min-width: 54px;
+  }
+}

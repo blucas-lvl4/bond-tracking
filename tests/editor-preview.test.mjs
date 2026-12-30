@@ -270,3 +270,186 @@ test('Staff scans persist encrypted across restart, validate type and size, and 
     assert.ok(!bytes.includes('Synthetic private scan'))
   }
 })
+
+test('demo collection settings, optional dates and firm links are validated and persisted', async (t) => {
+  const { start, get, send } = fixture(t)
+  await start()
+  const data = await get(staff)
+  const b = data.bonds[0]
+  const firmId = await send('party', {
+    role: 'Law firm',
+    name: 'Fictional firm',
+    branch: 'South',
+    city: 'Example',
+    state: 'CA',
+    zip: '00000',
+  })
+  const attorney = await send('party', {
+    role: 'Attorney',
+    name: 'Sample Attorney',
+    company: 'Incorrect',
+    firmId,
+  })
+  await send('party', { role: 'Principal', name: 'Sample Principal', firmId }, 400)
+  await send('party', { id: firmId, role: 'Law firm', name: 'New name' }, 409)
+  const patch = {
+    ...b,
+    attorney,
+    terms: 3,
+    discount: 12.5,
+    mailTo: 'Paralegal',
+    accountStatus: '3rd Reminder',
+    invoiceNote: 'Sample reminder',
+    additionalDate: '2027-01-10',
+    additionalLabel: 'File review',
+  }
+  await send('bond', { ...patch, terms: 0 }, 400)
+  await send('bond', { ...patch, additionalLabel: '' }, 400)
+  await send('bond', { ...patch, mailTo: 'Other' }, 400)
+  await send('bond', { ...patch, accountStatus: 'Bad option' }, 400)
+  await send('bond', patch)
+  await start()
+  const after = await get(staff)
+  assert.equal(after.parties.find((p) => p.id === attorney).company, 'Fictional firm')
+  const updated = after.bonds.find((r) => r.id === b.id)
+  for (const k of [
+    'terms',
+    'discount',
+    'additionalDate',
+    'additionalLabel',
+    'invoiceNote',
+    'mailTo',
+    'accountStatus',
+    'attorney',
+  ])
+    assert.equal(updated[k], patch[k])
+  const court = after.references.find((r) => r.kind === 'Court' && r.name !== updated.court)
+  await send('reference', { ...court, inactive: true, county: 'Example', underwriter: 'Sample Writer' })
+  await send('bond', { ...updated, court: court.name }, 400)
+  await send('reference', { ...court, inactive: false, county: 'Example', underwriter: 'Sample Writer' })
+  await send('bond', { ...updated, court: court.name, accountStatus: '' })
+  assert.equal((await get(staff)).bonds.find((r) => r.id === b.id).accountStatus, undefined)
+})
+
+test('sample receipt corrections preserve originals, reject stale batches and feed reports after restart', async (t) => {
+  const { start, get, send } = fixture(t)
+  await start()
+  const initial = await get(staff)
+  const [a, b] = initial.entries.filter((e) => e.kind === 'Receipt')
+  const change = {
+    field: 'date',
+    reason: 'Sample correction',
+    date: '2034-01-01',
+    rows: [{ id: a.id, revision: '' }],
+  }
+  await send('receiptupdate', change, 403, viewer)
+  await send('receiptupdate', { ...change, reason: '' }, 400)
+  await send('receiptupdate', { ...change, rows: [...change.rows, ...change.rows] }, 400)
+  await send('receiptupdate', change)
+  await send('receiptupdate', { ...change, rows: [{ id: b.id, revision: '' }, ...change.rows] }, 409)
+  const next = await get(staff)
+  const row = next.entries.find((e) => e.id === a.id)
+  assert.equal(row.date, change.date)
+  assert.equal(row.originalDate, a.date)
+  assert.equal(row.depositDate, a.depositDate)
+  assert.equal(next.entries.find((e) => e.id === b.id).date, b.date)
+  const carrier = (e) =>
+    initial.bonds.find((b) => b.id === initial.invoices.find((i) => i.id === e.invoiceId).bondId)
+  const markLine = (e) => ({
+    id: e.id,
+    revision: e.revision || '',
+    payee: carrier(e).surety,
+    share: carrier(e).suretyPercent,
+  })
+  const other = initial.entries.find((e) => e.kind === 'Receipt' && carrier(e).surety !== carrier(a).surety)
+  const mark = {
+    field: 'surety',
+    check: 'MOCK-01',
+    reason: 'Sample payout',
+    date: '2034-01-02',
+    rows: [markLine(row)],
+  }
+  await send('receiptupdate', { ...mark, rows: [markLine(row), markLine(other)] }, 400)
+  await send('receiptupdate', { ...mark, rows: [{ ...markLine(row), share: 52.01 }] }, 409)
+  await send('receiptupdate', { ...mark, check: '' }, 400)
+  await send('receiptupdate', mark)
+  await send('receiptupdate', mark, 409)
+  await start()
+  const final = (await get(staff)).entries.find((e) => e.id === a.id)
+  assert.equal(final.suretyDate, mark.date)
+  assert.equal(final.checkPayee, carrier(a).surety)
+  assert.equal(final.checkPercent, carrier(a).suretyPercent)
+  assert.equal(final.suretyCheck, mark.check)
+  assert.equal(final.amount, a.amount)
+  assert.equal(final.date, change.date)
+  assert.equal(final.originalDate, a.date)
+  const bondId = initial.invoices.find((i) => i.id === a.invoiceId).bondId
+  const events = await get(staff, '/api/audit?bondId=' + bondId)
+  assert.ok(
+    events.some(
+      (e) =>
+        e.action === 'Corrected receipt post date' &&
+        e.actorId === staff.user.id &&
+        e.changes.originalDate[1] === a.date,
+    ),
+  )
+  assert.ok(
+    events.some(
+      (e) => e.action === 'Recorded sample surety check' && e.changes.suretyCheck[1] === mark.check,
+    ),
+  )
+  assert.ok(!(await get(viewer)).entries.some((e) => e.revision))
+})
+
+test('adjustments, returns and credit refunds use current balances and roll back together on a stale line', async (t) => {
+  const { start, get, send } = fixture(t)
+  await start()
+  const b = (await get(staff)).bonds.find((b) => !b.flags.includes('No invoice'))
+  const i = {
+    bondId: b.id,
+    amount: 100,
+    status: 'Posted',
+    batch: 'Daily',
+    issued: '2027-01-01',
+    due: '2027-02-01',
+  }
+  const a = await send('invoice', i)
+  const c = await send('invoice', i)
+  const first = { invoiceId: a, balance: 10000, amount: -150 }
+  const second = { invoiceId: c, balance: 10000, amount: 50 }
+  const batch = {
+    kind: 'Adjustment',
+    date: '2027-01-04',
+    reference: 'Sample recalculation',
+    rows: [first, second],
+  }
+  await send('ledgerbatch', batch, 403, viewer)
+  await send('ledgerbatch', { ...batch, rows: [first, { ...second, balance: 10001 }] }, 409)
+  await send('ledgerbatch', batch)
+  await send('ledgerbatch', batch, 409)
+  await send(
+    'ledgerbatch',
+    { ...batch, kind: 'Refund check', rows: [{ invoiceId: a, balance: -5000, amount: 50.01 }] },
+    400,
+  )
+  await send('ledgerbatch', {
+    ...batch,
+    kind: 'Refund check',
+    rows: [{ invoiceId: a, balance: -5000, amount: 50 }],
+  })
+  await send('ledgerbatch', {
+    ...batch,
+    kind: 'Return premium',
+    rows: [{ invoiceId: c, balance: 15000, amount: 150 }],
+  })
+  const state = await get(staff)
+  for (const id of [a, c]) {
+    const entries = state.entries.filter((e) => e.invoiceId === id)
+    assert.equal(entries.length, 2)
+    assert.equal(
+      entries.reduce((v, e) => v + (e.kind === 'Adjustment' ? 1 : -1) * e.amount, 100),
+      0,
+    )
+    assert.ok(entries.every((e) => e.postedById === staff.user.id))
+  }
+})

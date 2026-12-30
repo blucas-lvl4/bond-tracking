@@ -1,4 +1,6 @@
 import type { Bond, Data } from './types'
+import options from './demo-options.json'
+export const { accountStatuses, mailTargets } = options
 export const money = (n: number, short = false) =>
   n.toLocaleString('en-US', {
     style: 'currency',
@@ -64,6 +66,10 @@ export function indexData(data: Data) {
         b.description,
         b.dayFile,
         b.mailTo,
+        b.accountStatus,
+        b.invoiceNote,
+        b.otherRecipient,
+        b.additionalLabel,
         b.legacy?.legacyId,
         b.legacy?.scenario,
         ...(b.legacy?.notes ?? []).map((n) => n.text),
@@ -76,6 +82,11 @@ export function indexData(data: Data) {
           p?.email,
           p?.phone,
           p?.address,
+          p?.city,
+          p?.state,
+          p?.zip,
+          p?.branch,
+          p?.title,
           p?.company,
           p?.phone.replace(/\D/g, ''),
         ]),
@@ -132,4 +143,44 @@ export async function request<T>(path: string, payload?: unknown): Promise<T> {
   if (!res.ok)
     throw new Error((await res.json().catch(() => null))?.error || 'Unable to access the workspace')
   return res.json()
+}
+
+// Cache on the immutable workspace snapshot and the local day to keep list filters linear.
+const aging = new WeakMap<Data, { today: string; oldest: Map<string, string> }>()
+export function accountStatusFor(b: Bond, data: Data) {
+  if (b.accountStatus) return b.accountStatus
+  if (b.status === 'Closed') return 'Closed Bond'
+  if (['Unissued', 'Informally Closed', 'In Claim'].includes(b.status)) return b.status
+  if (b.status === 'Earned') return 'Earned Premium'
+  if (b.status === 'Direct Collection (Surety)') return 'Turned over to Surety'
+  let snapshot = aging.get(data)
+  const today = iso()
+  if (!snapshot || snapshot.today !== today) {
+    const oldest = new Map<string, string>()
+    const adjustments = new Map<string, number>()
+    for (const e of data.entries)
+      adjustments.set(
+        e.invoiceId,
+        (adjustments.get(e.invoiceId) || 0) + (e.kind === 'Adjustment' ? 1 : -1) * Math.round(e.amount * 100),
+      )
+    for (const i of data.invoices) {
+      if (i.status !== 'Posted' || !i.due || Math.round(i.amount * 100) + (adjustments.get(i.id) || 0) <= 0)
+        continue
+      if (!oldest.has(i.bondId) || oldest.get(i.bondId)! > i.due) oldest.set(i.bondId, i.due)
+    }
+    snapshot = { today, oldest }
+    aging.set(data, snapshot)
+  }
+  const due = snapshot.oldest.get(b.id)
+  if (!due || due > today) return 'Not Due'
+  const age = -daysLeft(due)
+  return age >= 120
+    ? '120+ Days Past Due'
+    : age >= 90
+      ? '90 Days Past Due'
+      : age >= 60
+        ? '60 Days Past Due'
+        : age >= 30
+          ? '30 Days Past Due'
+          : 'Due Now'
 }

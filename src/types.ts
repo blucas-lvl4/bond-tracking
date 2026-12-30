@@ -33,6 +33,14 @@ export type Party = {
   email: string
   address: string
   company: string
+  firmId?: string
+  title?: string
+  branch?: string
+  city?: string
+  state?: string
+  zip?: string
+  fax?: string
+  inactive?: boolean
 }
 export type Legacy = {
   legacyId: string
@@ -82,6 +90,13 @@ export type Bond = {
   subagent: string
   flags: string[]
   mailTo: string
+  otherRecipient?: string
+  accountStatus?: string
+  invoiceNote?: string
+  terms?: number
+  discount?: number
+  additionalDate?: string
+  additionalLabel?: string
   description: string
   dayFile: string
   suretyPercent: number
@@ -117,6 +132,14 @@ export type Entry = {
   reference: string
   paidBy: string
   depositDate: string
+  postedBy?: string
+  postedById?: string
+  originalDate?: string
+  suretyDate?: string
+  suretyCheck?: string
+  checkPayee?: string
+  checkPercent?: number
+  revision?: string
 }
 export type Reference = {
   id: string
@@ -126,6 +149,14 @@ export type Reference = {
   category: string
   term: number
   lead: number
+  county?: string
+  courtType?: string
+  underwriter?: string
+  address?: string
+  phone?: string
+  fax?: string
+  email?: string
+  inactive?: boolean
 }
 export type DocumentMeta = {
   id: string

@@ -34,7 +34,7 @@ export async function scanType(file: Blob) {
   return ''
 }
 
-function savePdf(name: string, pages: Sheet[]) {
+export function savePdf(name: string, pages: Sheet[]) {
   const url = URL.createObjectURL(samplePdf(pages))
   const a = document.createElement('a')
   a.download = name
@@ -43,7 +43,7 @@ function savePdf(name: string, pages: Sheet[]) {
   window.setTimeout(() => URL.revokeObjectURL(url), 30000)
 }
 
-function Paper({ page }: { page: Sheet }) {
+export function Paper({ page }: { page: Sheet }) {
   return (
     <svg viewBox="0 0 612 792" fontFamily="Helvetica, Arial, sans-serif" className="sf-sheet">
       {page.map((mark, i) =>

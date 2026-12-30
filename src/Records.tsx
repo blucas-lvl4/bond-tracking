@@ -47,7 +47,11 @@ import {
   type Note,
   type Party,
 } from './types'
-import { hasValue } from './common'
+import { CollectionFields, ContactFields } from './RecordFields'
+import type { DirectoryResults } from './Directory'
+import { hasValue, accountStatusFor, mailTargets } from './common'
+import { PrintPackage } from './PrintPackage'
+import { BondLedger } from './BondLedger'
 import { SampleFiles } from './SampleFiles'
 import { StaffScans, useStaffUploads } from './StaffScans'
 import { SampleTransaction } from './SampleTransaction'
@@ -294,7 +298,11 @@ function PartyCard({ party }: { party: Party }) {
       </div>
       <div>
         <h3>{party.name}</h3>
-        <div className="muted">{[party.role, party.company].filter(Boolean).join(' · ')}</div>
+        <div className="muted">
+          {[party.role, party.title, party.company, party.branch, party.inactive ? 'Inactive' : '']
+            .filter(Boolean)
+            .join(' · ')}
+        </div>
       </div>
     </div>
   )
@@ -327,10 +335,11 @@ function PartyContact({ party, demo, bondId }: { party: Party; demo: boolean; bo
           {party.email}
         </span>
       )}
-      {party.address && (
+      {party.fax && <span>Fax · {party.fax}</span>}
+      {(party.address || party.city || party.state || party.zip) && (
         <span>
           <MapPin />
-          {party.address}
+          {[party.address, party.city, party.state, party.zip].filter(Boolean).join(', ')}
         </span>
       )}
     </div>
@@ -393,7 +402,16 @@ function PartyEditor({
               <select
                 value={party.role}
                 disabled={lockRole}
-                onChange={(e) => setParty({ ...party, role: e.target.value })}
+                onChange={(e) =>
+                  setParty({
+                    ...party,
+                    role: e.target.value,
+                    firmId: '',
+                    inactive: false,
+                    title: '',
+                    branch: '',
+                  })
+                }
               >
                 <Choices values={roles} />
               </select>
@@ -402,6 +420,7 @@ function PartyEditor({
               Company or law firm
               <input
                 list={firmList}
+                disabled={!!party.firmId}
                 value={party.company}
                 maxLength={160}
                 onChange={(e) => setParty({ ...party, company: e.target.value })}
@@ -441,14 +460,17 @@ function PartyEditor({
                 onChange={(e) => setParty({ ...party, address: e.target.value })}
               />
             </label>
+            {ctx.data.demo && !ctx.data.staging && (
+              <ContactFields party={party} data={ctx.data} change={setParty} />
+            )}
           </div>
           {initial.id && lockRole && (
             <p className="muted">This contact is linked to bonds. Changes apply to all linked records.</p>
           )}
           {initial.role === 'Law firm' && party.name !== initial.name && initial.id && (
             <p className="muted">
-              The directory matches firm names to the company field on attorneys and paralegals. Renaming a
-              firm will change those matches.
+              Reassign explicitly linked contacts before renaming a firm. Older contacts match only a unique
+              firm name.
             </p>
           )}
         </div>
@@ -469,14 +491,21 @@ export function Parties(ctx: Context) {
   const { data, office, openBond, log } = ctx
   const [q, setQuery] = useState('')
   const [role, setRole] = useState('')
+  const [activeFilter, setActiveFilter] = useState('')
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState('')
   const [edit, setEdit] = useState<Party | null>(null)
   const associates = useMemo(() => {
     const groups = new Map<string, Party[]>()
+    const branches = new Map<string, number>()
+    for (const p of data.parties) {
+      const key = p.name.trim().toLowerCase()
+      if (p.role === 'Law firm') branches.set(key, (branches.get(key) || 0) + 1)
+    }
     for (const p of data.parties) {
       if (!p.company || !['Attorney', 'Paralegal'].includes(p.role)) continue
-      const firm = p.company.trim().toLowerCase()
+      const firm = p.firmId ? 'firm:' + p.firmId : p.company.trim().toLowerCase()
+      if (!p.firmId && (branches.get(firm) || 0) > 1) continue
       if (!groups.has(firm)) groups.set(firm, [])
       groups.get(firm)?.push(p)
     }
@@ -494,7 +523,10 @@ export function Parties(ctx: Context) {
     }
     for (const p of data.parties) {
       if (p.role !== 'Law firm') continue
-      const people = associates.get(p.name.trim().toLowerCase()) || []
+      const people = [
+        ...(associates.get('firm:' + p.id) || []),
+        ...(associates.get(p.name.trim().toLowerCase()) || []),
+      ]
       map.set(p.id, [...new Set(people.flatMap((person) => map.get(person.id) || []))])
     }
     return map
@@ -505,21 +537,43 @@ export function Parties(ctx: Context) {
     return data.parties
       .filter((p) => {
         if (role && p.role !== role) return false
+        if (role === 'Subagent' && activeFilter && (activeFilter === 'Inactive') !== !!p.inactive)
+          return false
         if (office && !byParty.get(p.id)?.some((b) => b.office === office)) return false
         return (
-          [p.name, p.company, p.address, p.email, p.phone].some((s) => s.toLowerCase().includes(term)) ||
+          [
+            p.name,
+            p.company,
+            p.address,
+            p.city,
+            p.state,
+            p.zip,
+            p.branch,
+            p.title,
+            p.fax,
+            p.email,
+            p.phone,
+          ].some((s) => s?.toLowerCase().includes(term)) ||
+          byParty
+            .get(p.id)
+            ?.some((b) => (!office || b.office === office) && b.number.toLowerCase().includes(term)) ||
           (!!phone && !/[a-z]/i.test(term) && p.phone.replace(/\D/g, '').includes(phone))
         )
       })
       .sort(byName)
-  }, [data.parties, role, office, q, byParty])
+  }, [data.parties, role, office, q, byParty, activeFilter])
   const pages = Math.ceil(filtered.length / 20)
   const index = Math.max(0, Math.min(pages - 1, page))
   const rows = filtered.slice(index * 20, (index + 1) * 20)
   const selectedParty = data.parties.find((p) => p.id === selected)
   const related = byParty.get(selected) || []
   const firmContacts =
-    selectedParty?.role === 'Law firm' ? associates.get(selectedParty.name.trim().toLowerCase()) : undefined
+    selectedParty?.role === 'Law firm'
+      ? [
+          ...(associates.get('firm:' + selectedParty.id) || []),
+          ...(associates.get(selectedParty.name.trim().toLowerCase()) || []),
+        ]
+      : undefined
   useEffect(() => {
     setPage(0)
   }, [office])
@@ -555,7 +609,7 @@ export function Parties(ctx: Context) {
               value={q}
               type="search"
               aria-label="Search parties"
-              placeholder="Search name, firm, email or phone"
+              placeholder="Name, firm, email, phone or bond #"
               onChange={(e) => {
                 setQuery(e.target.value)
                 setPage(0)
@@ -570,6 +624,7 @@ export function Parties(ctx: Context) {
             aria-label="Party role"
             onChange={(e) => {
               setRole(e.target.value)
+              setActiveFilter('')
               setPage(0)
               void log('Filtered parties', e.target.value || 'All roles')
             }}
@@ -577,6 +632,21 @@ export function Parties(ctx: Context) {
             <option value="">All roles</option>
             <Choices values={roles} />
           </select>
+          {data.demo && role === 'Subagent' && (
+            <select
+              value={activeFilter}
+              aria-label="Subagent status"
+              onChange={(e) => {
+                setActiveFilter(e.target.value)
+                setPage(0)
+                void log('Filtered subagent status', e.target.value || 'All statuses')
+              }}
+            >
+              <option value="">All statuses</option>
+              <option>Active</option>
+              <option>Inactive</option>
+            </select>
+          )}
         </div>
         <div className="table-scroll">
           <table>
@@ -603,9 +673,23 @@ export function Parties(ctx: Context) {
                       </button>
                     </td>
                     <td>
-                      <span className="badge">{p.role}</span>
+                      <span className="badge">
+                        {p.role}
+                        {p.inactive ? ' · Inactive' : ''}
+                      </span>
                     </td>
-                    <td>{p.company || '—'}</td>
+                    <td>
+                      {p.role === 'Law firm'
+                        ? [
+                            p.branch,
+                            (associates.get('firm:' + p.id)?.length || 0) +
+                              (associates.get(p.name.trim().toLowerCase())?.length || 0) +
+                              ' contacts',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')
+                        : p.company || '—'}
+                    </td>
                     <td>{p.phone || '—'}</td>
                     <td>{p.email || '—'}</td>
                     <td>{count}</td>
@@ -662,8 +746,8 @@ export function Parties(ctx: Context) {
           <div className="bs-pad">
             <PartyCard party={selectedParty} />
             <PartyContact party={selectedParty} demo={data.demo} />
-            {firmContacts && (
-              <Section title="Contacts with this firm name" icon={<Building2 />}>
+            {!!firmContacts?.length && (
+              <Section title="Firm contacts" icon={<Building2 />}>
                 {firmContacts.map((p) => (
                   <button key={p.id} className="bs-list-button" onClick={() => selectParty(p)}>
                     <div>
@@ -679,7 +763,7 @@ export function Parties(ctx: Context) {
             )}
             <Section
               title={
-                (selectedParty.role === 'Law firm' ? 'Bonds by firm name' : 'Linked bonds') +
+                (selectedParty.role === 'Law firm' ? 'Firm bonds' : 'Linked bonds') +
                 ' (' +
                 related.length +
                 ')'
@@ -754,6 +838,7 @@ function PartyPicker({
   const matches = parties.filter(
     (p) =>
       p.role === role &&
+      (!p.inactive || value === p.id) &&
       (!term || [p.name, p.email, p.company, p.phone, p.address].join(' ').toLowerCase().includes(term)),
   )
   const options = matches.slice(0, 50)
@@ -849,32 +934,34 @@ function BondEditor({
   onSaved: (id: string) => void
 }) {
   const [b, setBond] = useState(initial)
+  const [cycle, nextCycle] = useState(0)
+  const [base, resetBase] = useState(initial)
   const [filled, setFilled] = useState(false)
   const [newContact, setNewContact] = useState<LinkField | null>(null)
   const [busy, setBusy] = useState(false)
-  const dirty = JSON.stringify(b) !== JSON.stringify(initial)
+  const dirty = JSON.stringify(b) !== JSON.stringify(base)
   const refs = ctx.data.references
   const id = useId()
   useUnsaved(dirty)
   const cancel = () => {
     if (!busy && (!dirty || discard())) {
-      void ctx.log('Cancelled bond form', nameOf(initial), initial.id)
+      void ctx.log('Cancelled bond form', nameOf(base), base.id)
       close()
     }
   }
-  const title = duplicate ? 'Duplicate bond' : b.id ? 'Edit bond' : 'New bond'
+  const title = cycle ? 'New bond' : duplicate ? 'Duplicate bond' : b.id ? 'Edit bond' : 'New bond'
   const starter =
     ctx.data.demo &&
     !ctx.data.staging &&
     !b.id &&
-    !duplicate &&
+    (!duplicate || cycle > 0) &&
     ctx.data.bonds.find(
       (row) =>
         /^b-\d+$/.test(row.id) &&
         row.status === 'Open' &&
         !row.legacy &&
-        (!initial.office || row.office === initial.office) &&
-        row.category === initial.category &&
+        (!base.office || row.office === base.office) &&
+        row.category === base.category &&
         row.amount > 0 &&
         row.premium > 0,
     )
@@ -907,7 +994,7 @@ function BondEditor({
     const years =
       refs.find((r) => r.kind === 'Bond type' && r.category === category && r.name === type)?.term || 1
     setBond({
-      ...initial,
+      ...base,
       office,
       type,
       category,
@@ -939,7 +1026,16 @@ function BondEditor({
     try {
       const { legacy: _source, ...fields } = b
       const result = await ctx.save('bond', fields, b.id ? 'Bond updated' : 'Bond created')
-      if (result) onSaved(result)
+      if (result) {
+        if ((e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'another') {
+          void ctx.log('Saved and started another bond', nameOf(b), result)
+          const blank = emptyBond(b.office)
+          resetBase(blank)
+          setBond(blank)
+          setFilled(false)
+          nextCycle((n) => n + 1)
+        } else onSaved(result)
+      }
     } finally {
       setBusy(false)
     }
@@ -947,7 +1043,7 @@ function BondEditor({
   const parties = useMemo(() => [...ctx.data.parties].sort(byName), [ctx.data.parties])
   const types = refs.filter((r) => r.kind === 'Bond type' && r.category === b.category)
   const term = types.find((r) => r.name === b.type)?.term
-  const statusOptions = statuses.filter((s) => initial.status !== 'Unissued' || s !== 'Open')
+  const statusOptions = statuses.filter((s) => base.status !== 'Unissued' || s !== 'Open')
   const dates = [
     ['effective', 'Hearing / effective'],
     ['anniversary', 'Anniversary'],
@@ -962,11 +1058,11 @@ function BondEditor({
         <div className="bs-top">
           <div>
             <h2>{title}</h2>
-            <div className="muted">{initial.id ? nameOf(initial) + ' · ' : ''}* Required fields</div>
+            <div className="muted">{base.id ? nameOf(base) + ' · ' : ''}* Required fields</div>
           </div>
           <Close onClick={cancel} />
         </div>
-        <div className="bs-pad">
+        <div className="bs-pad" key={cycle}>
           {starter && (
             <div className="bs-info demo-starter">
               <span>
@@ -981,7 +1077,7 @@ function BondEditor({
               )}
             </div>
           )}
-          {duplicate && (
+          {duplicate && !cycle && (
             <div className="bs-info">
               The copy starts with blank numbers and dates. Notes, files and ledger entries stay with the
               original bond.
@@ -1065,7 +1161,7 @@ function BondEditor({
                   />
                   <datalist id={id + field}>
                     {refs
-                      .filter((r) => r.kind === kind)
+                      .filter((r) => r.kind === kind && !r.inactive)
                       .map((r) => (
                         <option key={r.id} value={r.name} />
                       ))}
@@ -1142,9 +1238,23 @@ function BondEditor({
                 Mail invoices to
                 <select value={b.mailTo} onChange={(e) => setBond({ ...b, mailTo: e.target.value })}>
                   {b.legacy && <option value="">Unknown</option>}
-                  <Choices values={recipients} current={b.mailTo} />
+                  <Choices
+                    values={ctx.data.demo && !ctx.data.staging ? mailTargets : recipients}
+                    current={b.mailTo}
+                  />
                 </select>
               </label>
+              {ctx.data.demo && b.mailTo === 'Other' && (
+                <label className="field bs-wide">
+                  Other invoice recipient
+                  <input
+                    required
+                    maxLength={250}
+                    value={b.otherRecipient || ''}
+                    onChange={(e) => setBond({ ...b, otherRecipient: e.target.value })}
+                  />
+                </label>
+              )}
             </div>
           </Section>
           <Section title="Financial information" icon={<DollarSign />}>
@@ -1187,6 +1297,9 @@ function BondEditor({
                   onChange={(e) => setBond({ ...b, description: e.target.value })}
                 />
               </label>
+              {ctx.data.demo && !ctx.data.staging && (
+                <CollectionFields b={b} data={ctx.data} change={setBond} />
+              )}
             </div>
           </Section>
           <Section title="Important dates" icon={<CalendarDays />}>
@@ -1201,26 +1314,56 @@ function BondEditor({
                   />
                 </label>
               ))}
+              {ctx.data.demo && !ctx.data.staging && (
+                <>
+                  <label className="field">
+                    Additional date description
+                    <input
+                      maxLength={150}
+                      required={!!b.additionalDate}
+                      value={b.additionalLabel || ''}
+                      onChange={(e) => setBond({ ...b, additionalLabel: e.target.value })}
+                    />
+                  </label>
+                  <label className="field">
+                    Additional date
+                    <input
+                      type="date"
+                      required={!!b.additionalLabel}
+                      value={b.additionalDate || ''}
+                      onChange={(e) => setBond({ ...b, additionalDate: e.target.value })}
+                    />
+                  </label>
+                </>
+              )}
             </div>
             {!!term && !!b.effective && (
               <button
                 className="bs-link"
                 type="button"
-                onClick={() => setBond({ ...b, anniversary: addYears(b.effective, term) })}
+                onClick={() => setBond({ ...b, anniversary: addYears(b.effective, term * (b.terms || 1)) })}
               >
-                Use {term}-year anniversary · {date(addYears(b.effective, term))}
+                Use {term * (b.terms || 1)}-year anniversary ·{' '}
+                {date(addYears(b.effective, term * (b.terms || 1)))}
               </button>
             )}
           </Section>
         </div>
         <div className="bs-foot">
-          {b.status === 'Unissued' && <small>Issue from the saved record.</small>}
+          {b.status === 'Unissued' && (!ctx.data.demo || ctx.data.staging) && (
+            <small>Issue from the saved record.</small>
+          )}
           <button type="button" className="btn" onClick={cancel}>
             Cancel
           </button>
           <button className="btn primary" disabled={busy || (!dirty && !!b.id)} type="submit">
             {busy ? 'Saving…' : b.id ? 'Save changes' : 'Create bond'}
           </button>
+          {ctx.data.demo && !ctx.data.staging && (
+            <button type="submit" value="another" disabled={busy || !dirty} className="btn">
+              Save &amp; new
+            </button>
+          )}
         </div>
       </form>
       {newContact && (
@@ -1256,7 +1399,7 @@ function Lifecycle({
       ?.term || 1
   const title = renew ? 'Renew bond' : 'Issue bond'
   const [busy, setBusy] = useState(false)
-  const start = renew ? addYears(b.anniversary || today(), term) : today()
+  const start = renew ? addYears(b.anniversary || today(), term * (b.terms || 1)) : today()
   const [when, setWhen] = useState(start)
   const [premium, setPremium] = useState(b.premium)
   const dirty = when !== start || premium !== b.premium
@@ -1671,14 +1814,23 @@ function SourceRecord({ source }: { source: Legacy }) {
   )
 }
 
-function AttachmentList({ ctx, bondId }: { ctx: Context; bondId: string }) {
+function AttachmentList({
+  ctx,
+  bondId,
+  busy,
+  setBusy,
+}: {
+  ctx: Context
+  bondId: string
+  busy: boolean
+  setBusy: (busy: boolean) => void
+}) {
   const fileInput = useRef<HTMLInputElement>(null)
-  const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const files = ctx.data.documents.filter((d) => d.bondId === bondId).sort((a, b) => b.at.localeCompare(a.at))
   const canUpload = canWrite(ctx)
   async function upload(file: File) {
-    if (!canUpload) return
+    if (!canUpload || busy) return
     setError('')
     if (!file.size || file.size > 32 * 1024 * 1024) {
       setError('Choose a nonempty file up to 32 MiB.')
@@ -1753,7 +1905,12 @@ function AttachmentList({ ctx, bondId }: { ctx: Context; bondId: string }) {
     </Section>
   )
 }
-type PanelProps = Context & { id: string; close: () => void; billing: (bondId: string) => void }
+type PanelProps = Context & {
+  id: string
+  close: () => void
+  billing: (bondId: string) => void
+  results?: DirectoryResults
+}
 export function BondPanel(props: PanelProps) {
   const { data, id, office, close, openBond, log } = props
   const bond = data.bonds.find((b) => b.id === id)
@@ -1811,6 +1968,10 @@ export function BondPanel(props: PanelProps) {
                 exonerated: '',
                 closed: '',
                 specialNotice: '',
+                additionalDate: '',
+                additionalLabel: '',
+                accountStatus: '',
+                invoiceNote: '',
                 dayFile: '',
               }
             : bond,
@@ -1879,9 +2040,63 @@ function SampleActions({
   )
 }
 
+function ResultNavigation({ results, id, busy }: { results: DirectoryResults; id: string; busy: boolean }) {
+  const current = results.ids.indexOf(id)
+  const total = results.ids.length
+  if (current < 0) return null
+  return (
+    <form
+      className="bond-result-nav"
+      aria-label="Search result navigation"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (!busy) results.goTo(Number(new FormData(event.currentTarget).get('position')) - 1)
+      }}
+    >
+      <button
+        type="button"
+        className="btn small"
+        aria-label="Previous bond"
+        disabled={busy || current === 0}
+        onClick={() => results.goTo(current - 1)}
+      >
+        <ChevronLeft /> <span>Previous</span>
+      </button>
+      <label>
+        Go to
+        <input
+          key={current}
+          name="position"
+          aria-label="Go to result"
+          type="number"
+          min={1}
+          max={total}
+          required
+          disabled={busy}
+          defaultValue={current + 1}
+        />
+        of {total.toLocaleString()}
+      </label>
+      <button className="btn small" type="submit" disabled={busy}>
+        Go
+      </button>
+      <button
+        type="button"
+        className="btn small"
+        aria-label="Next bond"
+        disabled={busy || current === total - 1}
+        onClick={() => results.goTo(current + 1)}
+      >
+        <span>Next</span> <ChevronRight />
+      </button>
+    </form>
+  )
+}
+
 function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplicate: boolean) => void }) {
-  const { data, billing, close, log } = ctx
+  const { data, billing, close, log, results } = ctx
   const uploads = useStaffUploads(ctx, b)
+  const [uploading, setUploading] = useState(false)
   const [tab, setTab] = useState<Tab>('Overview')
   const [flow, setFlow] = useState<Bond | null>(null)
   const [note, setNote] = useState<Note | null>(null)
@@ -1889,6 +2104,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
   const [copy, setCopy] = useState('')
   const [pinning, setPinning] = useState(false)
   const [emailRequested, setEmailRequested] = useState(false)
+  const [packet, setPacket] = useState(false)
   const [printing, setPrinting] = useState(false)
   const members = links.map(([field, role]) => ({ role, p: data.parties.find((p) => p.id === b[field]) }))
   const notes = data.notes
@@ -1944,7 +2160,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
     void log('Opened bond invoices', nameOf(b), b.id)
     billing(b.id)
   }
-  const sampleActions = !!samples && (data.user.role === 'Viewer' || uploads.enabled)
+  const sampleActions = data.demo && !data.staging && (data.user.role === 'Viewer' || uploads.enabled)
   function printStatement() {
     void log('Previewed sample bond statement', nameOf(b), b.id)
     setPrinting(true)
@@ -2108,6 +2324,14 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                 },
               ],
               ['Print statement', <Printer />, printStatement],
+              [
+                'Print package',
+                <FileText />,
+                () => {
+                  setPacket(true)
+                  void log('Previewed sample package', nameOf(b), b.id)
+                },
+              ],
               ['View invoices', <DollarSign />, viewLedger],
               ['View history', <History />, () => show('History')],
             ]}
@@ -2115,6 +2339,18 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
         )}
         <Close onClick={close} />
       </div>
+      {results && (
+        <ResultNavigation results={results} id={b.id} busy={uploading || !!uploads.progress || pinning} />
+      )}
+      {packet && (
+        <Layer label="Print package" close={() => setPacket(false)}>
+          <div className="bs-top">
+            <h2>Print package</h2>
+            <Close onClick={() => setPacket(false)} />
+          </div>
+          <PrintPackage ctx={ctx} b={b} />
+        </Layer>
+      )}
       {statement && (
         <Layer label="Statement preview" close={() => setPrinting(false)}>
           <div className="bs-top">
@@ -2214,6 +2450,13 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                   ['Agent', b.agent],
                   ['Underwriter', b.underwriter],
                   ['Day file', b.dayFile],
+                  ...(data.demo
+                    ? ([
+                        ['Account status', accountStatusFor(b, data) + (b.accountStatus ? '' : ' · Auto')],
+                        ['Number of terms', b.terms || 1],
+                        ['Multi-year discount', (b.discount || 0) + '%'],
+                      ] as [string, ReactNode][])
+                    : []),
                   ['Surety share', hasValue(b, 'suretyPercent') ? b.suretyPercent + '%' : 'Unknown'],
                 ]}
               />
@@ -2247,6 +2490,9 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                   ['Special notice', date(b.specialNotice)],
                   ['Exonerated', date(b.exonerated)],
                   ['Closed in system', date(b.closed)],
+                  ...(b.additionalDate
+                    ? [[b.additionalLabel || 'Additional date', date(b.additionalDate)] as [string, string]]
+                    : []),
                 ]}
               />
             </Section>
@@ -2326,7 +2572,13 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
             >
               <Details
                 rows={[
-                  ['Mail to', b.mailTo],
+                  ['Mail to', b.mailTo === 'Other' ? b.otherRecipient : b.mailTo],
+                  ...(data.demo
+                    ? ([
+                        ['Account status', accountStatusFor(b, data)],
+                        ['Special invoice note', b.invoiceNote || '—'],
+                      ] as [string, string][])
+                    : []),
                   ['Description', b.description],
                   ['Premium', premium],
                   ['Invoicing', b.flags.includes('No invoice') ? 'Disabled' : 'Enabled'],
@@ -2378,18 +2630,22 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                 </div>
               )}
             </Section>
-            {bills.flatMap(({ invoice: i, entries }) =>
-              entries.map((e) => (
-                <div key={e.id} className="bs-transaction">
-                  <div>
-                    <strong>
-                      {e.kind} · {i.number}
-                    </strong>
-                    <small>{[date(e.date), e.paidBy, e.reference].filter(Boolean).join(' · ')}</small>
+            {data.demo && !data.staging && !b.legacy ? (
+              <BondLedger ctx={ctx} b={b} />
+            ) : (
+              bills.flatMap(({ invoice: i, entries }) =>
+                entries.map((e) => (
+                  <div key={e.id} className="bs-transaction">
+                    <div>
+                      <strong>
+                        {e.kind} · {i.number}
+                      </strong>
+                      <small>{[date(e.date), e.paidBy, e.reference].filter(Boolean).join(' · ')}</small>
+                    </div>
+                    <strong>{money(e.kind === 'Adjustment' ? e.amount : -e.amount)}</strong>
                   </div>
-                  <strong>{money(e.kind === 'Adjustment' ? e.amount : -e.amount)}</strong>
-                </div>
-              )),
+                )),
+              )
             )}
             {source && <SourceLedger source={source} />}
           </>
@@ -2415,7 +2671,9 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                 onEmailReady={() => setEmailRequested(false)}
               />
             )}
-            {!uploads.enabled && (!data.demo || canEdit) && <AttachmentList ctx={ctx} bondId={b.id} />}
+            {!uploads.enabled && (!data.demo || canEdit) && (
+              <AttachmentList ctx={ctx} bondId={b.id} busy={uploading} setBusy={setUploading} />
+            )}
           </>
         )}
         {tab === 'Source' && source && <SourceRecord source={source} />}

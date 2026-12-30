@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowDownUp,
   ChevronLeft,
@@ -11,20 +11,42 @@ import {
   Search,
   X,
 } from 'lucide-react'
-import { classes, statuses, type Audit, type Bond, type Context, type Reference } from './types'
 import {
+  classes,
+  offices,
+  roles,
+  statuses,
+  type Audit,
+  type Bond,
+  type Context,
+  type Data,
+  type Reference,
+} from './types'
+import {
+  accountStatusFor,
+  accountStatuses,
   active,
   daysLeft,
   date,
   downloadCSV,
   hasValue,
   iso,
+  mailTargets,
   money,
   request,
   renewalWindow,
   type Index,
   type Segment,
 } from './common'
+import {
+  addressFields,
+  balanceMatches,
+  dateFields,
+  refundBalance,
+  searchMatcher,
+  type Filters,
+} from './demoSearch'
+import { ReferenceFields } from './RecordFields'
 import './directory.css'
 
 export function Dialog({
@@ -94,12 +116,123 @@ export function useLogFilter(log: Context['log'], label: string, value: string) 
     return () => clearTimeout(t)
   }, [value, label, log])
 }
+export type DirectoryResults = { ids: string[]; goTo: (position: number) => void }
 type DirectoryProps = Context & {
   renewals: boolean
   index: Index
   segment?: Segment
   clearSegment: () => void
+  changeOffice: (name: string) => void
+  renderBond?: (results: DirectoryResults) => ReactNode
   newBond: () => void
+}
+type SearchField = {
+  key: string
+  label: string
+  options?: string[]
+  kind?: 'date' | 'amount' | 'flag'
+}
+const bondFlags = ['Qualified', 'Collateral', 'JC', 'In claim', 'Up front', 'No invoice', 'No credit', 'NNP']
+const toolbarKeys = new Set(['query', 'status', 'category', 'scenario'])
+function demoSearch(data: Data, index: Index) {
+  const options = (key: keyof Bond, defaults: string[] = []) => [
+    ...new Set([
+      ...defaults,
+      ...data.bonds
+        .map((b) => String(b[key] || ''))
+        .filter(Boolean)
+        .sort(),
+    ]),
+  ]
+  const flags = [...new Set([...bondFlags, ...data.bonds.flatMap((b) => b.flags)])]
+  const contact = (prefix: string) =>
+    addressFields.map((key, i) => ({
+      key: prefix + '.' + key,
+      label: ['Address', 'City', 'State', 'ZIP', 'Email'][i],
+    }))
+  const groups: { title: string; fields: SearchField[] }[] = [
+    {
+      title: 'Bond',
+      fields: [
+        { key: 'number', label: 'Bond #' },
+        { key: 'caseNumber', label: 'Case #' },
+        { key: 'office', label: 'Office', options: offices },
+        { key: 'type', label: 'Type', options: options('type') },
+        { key: 'surety', label: 'Surety company', options: options('surety') },
+        { key: 'court', label: 'Court', options: options('court') },
+        { key: 'agent', label: 'Agent', options: options('agent') },
+        { key: 'underwriter', label: 'Underwriter', options: options('underwriter') },
+        { key: 'accountStatus', label: 'Account status', options: options('accountStatus', accountStatuses) },
+        { key: 'notes', label: 'Notes' },
+        ...flags
+          .filter((flag) => flag !== 'No invoice')
+          .map((label) => ({
+            key: 'flag.' + label,
+            label,
+            kind: 'flag' as const,
+          })),
+      ],
+    },
+    {
+      title: 'Entity',
+      fields: [
+        { key: 'entity.role', label: 'Entity role', options: roles },
+        { key: 'entity.name', label: 'Entity name' },
+        { key: 'entity.company', label: 'Company' },
+        ...contact('entity'),
+      ],
+    },
+    {
+      title: 'Attorney',
+      fields: [
+        { key: 'attorney.name', label: 'Attorney name' },
+        { key: 'attorney.company', label: 'Law firm' },
+        ...contact('attorney'),
+        { key: 'paralegal', label: 'Paralegal' },
+      ],
+    },
+    {
+      title: 'Dates',
+      fields: dateFields.map(([key, label]) => ({ key, label, kind: 'date' })),
+    },
+    {
+      title: 'Financial',
+      fields: [
+        { key: 'amount', label: 'Bond amount', kind: 'amount' },
+        { key: 'premium', label: 'Premium', kind: 'amount' },
+        { key: 'due', label: 'Amount due', kind: 'amount' },
+        { key: 'dayFile', label: 'Day file' },
+        { key: 'invoice', label: 'Invoice #' },
+        { key: 'reference', label: 'Paid check #' },
+        { key: 'suretyCheck', label: 'Surety check #' },
+        { key: 'description', label: 'Invoice description' },
+        { key: 'invoiceNote', label: 'Invoice special note' },
+        { key: 'mailTo', label: 'Mail to', options: options('mailTo', mailTargets) },
+        { key: 'balance', label: 'Balance', options: ['Amount due', 'Zero balance', refundBalance] },
+        { key: 'flag.No invoice', label: 'No invoice', kind: 'flag' },
+      ],
+    },
+  ]
+
+  return { groups, predicate: searchMatcher(data, { parties: index.parties, accountStatusFor, hasValue }) }
+}
+
+function criterion({ key, label, kind }: SearchField, filter: Filters) {
+  if (kind === 'date' || kind === 'amount') {
+    const from = filter[key + '.from'],
+      to = filter[key + '.to']
+    if (!from && !to) return ''
+    const format = (v: string) => (kind === 'date' ? date(v) : '$' + Number(v).toLocaleString('en-US'))
+    return (
+      label +
+      ' ' +
+      (from && to ? format(from) + ' – ' + format(to) : from ? '≥ ' + format(from) : '≤ ' + format(to))
+    )
+  }
+  if (!filter[key]?.trim()) return ''
+  if (kind === 'flag') return label
+  const role = key.startsWith('entity.') ? 'Entity ' : key.startsWith('attorney.') ? 'Attorney ' : ''
+  return (role && !label.startsWith(role) ? role + label.toLowerCase() : label) + ' · ' + filter[key].trim()
 }
 const scenarioOf = (b: Bond) => (b.legacy ? b.legacy.scenario || 'Imported' : '')
 export function Directory({
@@ -110,17 +243,23 @@ export function Directory({
   renewals,
   segment,
   clearSegment,
+  changeOffice,
+  renderBond,
   openBond,
   newBond,
 }: DirectoryProps) {
-  const [filter, set] = useState<Record<string, string>>({})
+  const [filter, set] = useState<Filters>({})
+  const [group, chooseGroup] = useState(0)
+  const filterButton = useRef<HTMLButtonElement>(null)
+  const search = useMemo(() => (data.demo && !data.staging ? demoSearch(data, index) : null), [data, index])
   const [more, toggle] = useState(false),
     [page, setPage] = useState(0)
   const [sort, order] = useState<keyof Bond>(renewals ? 'anniversary' : 'updatedAt'),
     [dir, setDir] = useState(renewals ? 1 : -1)
   const [term, changeTerm] = useState<number>(renewalWindow(data))
   const update = (field: string, v: string) => {
-    set({ ...filter, [field]: v })
+    if (field === 'office') changeOffice(v)
+    else set({ ...filter, [field]: v })
     setPage(0)
   }
   const clear = () => {
@@ -128,6 +267,12 @@ export function Directory({
     setPage(0)
     clearSegment()
     log('Cleared filters', renewals ? 'Renewals' : 'Bonds')
+  }
+  const showResults = () => {
+    toggle(false)
+    setPage(0)
+    filterButton.current?.focus({ preventScroll: true })
+    filterButton.current?.scrollIntoView({ block: 'nearest' })
   }
   const select = (key: string, label: string, list: string[]) => (
     <select aria-label={label} value={filter[key] || ''} onChange={(e) => update(key, e.target.value)}>
@@ -137,12 +282,20 @@ export function Directory({
       ))}
     </select>
   )
-  const keys = Object.keys(filter).filter((k) => filter[k])
+  const keys = Object.keys(filter).filter((k) => filter[k].trim())
+  const standard = search ? keys.filter((k) => toolbarKeys.has(k)) : keys
+  const test = search && keys.length > standard.length ? search.predicate(filter) : null
+  const applied = search?.groups.flatMap((g) => g.fields).filter((f) => criterion(f, filter)) ?? []
+  const reversed = applied.find(({ key, kind }) => {
+    const from = filter[key + '.from'],
+      to = filter[key + '.to']
+    return from && to && (kind === 'amount' ? Number(from) > Number(to) : from > to)
+  })
   const scenarios = [...new Set(data.bonds.map(scenarioOf).filter(Boolean))].sort()
   useLogFilter(
     log,
     'Filtered ' + (renewals ? 'renewals' : 'bonds'),
-    keys.map((k) => k + '=' + filter[k]).join(', '),
+    keys.map((k) => (search && !toolbarKeys.has(k) ? k : k + '=' + filter[k])).join(', '),
   )
   const rows = data.bonds
     .filter((b) => {
@@ -156,7 +309,8 @@ export function Directory({
       )
         return false
       const bal = index.balance.get(b.id) ?? (b.legacy ? undefined : 0)
-      return keys.every((k) => {
+      if (test && !test(b, bal)) return false
+      return standard.every((k) => {
         const v = filter[k]
         if (k === 'query')
           return v
@@ -173,8 +327,7 @@ export function Directory({
         if (k === 'scenario') return scenarioOf(b) === v
         if (k === 'min') return hasValue(b, 'amount') && b.amount >= Number(v)
         if (k === 'max') return hasValue(b, 'amount') && b.amount <= Number(v)
-        if (k === 'balance')
-          return bal !== undefined && (v === 'Amount due' ? bal > 0 : v === 'Credit' ? bal < 0 : bal === 0)
+        if (k === 'balance') return balanceMatches(v, bal)
         return b[k as keyof Bond] === v
       })
     })
@@ -198,6 +351,68 @@ export function Directory({
     </th>
   )
   const list = (k: keyof Bond) => [...new Set(data.bonds.map((b) => String(b[k])).filter(Boolean))].sort()
+  const fields = search?.groups[group].fields ?? []
+  const renderField = ({ key, label, kind, options }: SearchField) => {
+    const value = key === 'office' ? office : filter[key] || ''
+    if (kind === 'flag')
+      return (
+        <label key={key}>
+          <input
+            type="checkbox"
+            checked={!!value}
+            onChange={(e) => update(key, e.target.checked ? 'yes' : '')}
+          />
+          {label}
+        </label>
+      )
+    if (kind === 'amount' || kind === 'date')
+      return (
+        <fieldset key={key} className="search-range">
+          <legend>
+            {label}
+            {kind === 'amount' && ' ($)'}
+          </legend>
+          <div>
+            {['from', 'to'].map((end, i) => {
+              const id = key + '.' + end
+              const caption = kind === 'date' ? (i ? 'To' : 'From') : i ? 'Max' : 'Min'
+              return (
+                <label className="field" key={id}>
+                  {caption}
+                  <input
+                    aria-label={label + ' ' + caption.toLowerCase()}
+                    type={kind === 'date' ? 'date' : 'number'}
+                    step={kind === 'amount' ? '0.01' : undefined}
+                    min={i ? filter[key + '.from'] || undefined : undefined}
+                    value={filter[id] || ''}
+                    onChange={(e) => update(id, e.target.value)}
+                  />
+                </label>
+              )
+            })}
+          </div>
+        </fieldset>
+      )
+    return (
+      <label key={key} className="field">
+        {label}
+        {options ? (
+          <select
+            aria-label={key === 'office' ? 'Bond office' : undefined}
+            value={value}
+            onChange={(e) => update(key, e.target.value)}
+          >
+            <option value="">{key === 'office' ? 'All offices' : 'Any'}</option>
+            {options.map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+        ) : (
+          <input value={value} onChange={(e) => update(key, e.target.value)} />
+        )}
+      </label>
+    )
+  }
   function exportRows() {
     log('Exported bonds', rows.length + ' records · ' + (office || 'All offices'))
     downloadCSV('bonds-' + iso(), [
@@ -286,6 +501,7 @@ export function Directory({
             <Search />
             <input
               type="search"
+              aria-label={renewals ? 'Search renewals' : 'Search bonds'}
               placeholder={
                 scenarios.length ? 'Bond, source ID, scenario, party…' : 'Bond, case, invoice, party, notes…'
               }
@@ -297,12 +513,14 @@ export function Directory({
           {select('category', 'All classes', classes)}
           {scenarios.length > 0 && select('scenario', 'All scenarios', scenarios)}
           <button
+            ref={filterButton}
             className={'btn ' + (more ? 'chosen' : '')}
             aria-expanded={more}
+            title={search ? 'Bond search' : undefined}
             onClick={() => toggle(!more)}
           >
             <ListFilter />
-            Filters {keys.length || ''}
+            Filters {standard.length + applied.length || ''}
           </button>
           {(segment || !!keys.length) && (
             <button className="text-link" onClick={clear}>
@@ -317,7 +535,101 @@ export function Directory({
             </button>
           </div>
         )}
-        {more && (
+        {!more && applied.length > 0 && (
+          <div className="search-applied">
+            {applied.map((field) => (
+              <button
+                key={field.key}
+                className="btn small chosen"
+                aria-label={'Remove ' + criterion(field, filter)}
+                onClick={() => {
+                  const key = field.key
+                  set({ ...filter, [key]: '', [key + '.from']: '', [key + '.to']: '' })
+                  setPage(0)
+                }}
+              >
+                <span>{criterion(field, filter)}</span> <X />
+              </button>
+            ))}
+          </div>
+        )}
+        {more && search && (
+          <form
+            className="bond-search"
+            aria-label="Bond search"
+            autoComplete="off"
+            onSubmit={(e) => {
+              e.preventDefault()
+              showResults()
+            }}
+          >
+            <div className="windows actions" role="group" aria-label="Search fields">
+              {search.groups.map(({ title, fields }, i) => {
+                const count = fields.filter((f) => criterion(f, filter)).length
+                return (
+                  <button
+                    type="button"
+                    key={title}
+                    className={group === i ? 'chosen' : ''}
+                    aria-pressed={group === i}
+                    onClick={() => chooseGroup(i)}
+                  >
+                    {title}
+                    {count > 0 && <b>{count}</b>}
+                  </button>
+                )
+              })}
+            </div>
+            {fields.some((f) => f.kind === 'date' || f.kind === 'amount') && (
+              <div className="search-ranges">
+                {fields.filter((f) => f.kind === 'date' || f.kind === 'amount').map(renderField)}
+              </div>
+            )}
+            {fields.some((f) => !f.kind) && (
+              <div className="search-fields">{fields.filter((f) => !f.kind).map(renderField)}</div>
+            )}
+            {fields.some((f) => f.kind === 'flag') && (
+              <div className="search-flags">{fields.filter((f) => f.kind === 'flag').map(renderField)}</div>
+            )}
+            <footer className="actions">
+              <span role="status">
+                {reversed ? (
+                  <strong className="danger">Check the {reversed.label.toLowerCase()} range.</strong>
+                ) : (
+                  rows.length.toLocaleString() + (rows.length === 1 ? ' match' : ' matches')
+                )}
+              </span>
+              <button
+                type="button"
+                className="text-link"
+                onClick={() => {
+                  set({})
+                  setPage(0)
+                  if (office) changeOffice('')
+                  log('Cleared search form', renewals ? 'Renewals' : 'Bonds')
+                }}
+              >
+                Clear form
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  clear()
+                  if (office) changeOffice('')
+                  if (renewals) changeTerm(Infinity)
+                  showResults()
+                }}
+              >
+                Display all
+              </button>
+              <button className="btn primary" type="submit" disabled={!!reversed}>
+                <Search /> Find
+              </button>
+            </footer>
+          </form>
+        )}
+        {more && !search && (
           <div className="advanced">
             {select('type', 'All types', list('type'))}
             {select('surety', 'All sureties', list('surety'))}
@@ -325,19 +637,7 @@ export function Directory({
             {select('agent', 'All agents', list('agent'))}
             {select('underwriter', 'All underwriters', list('underwriter'))}
             {select('balance', 'Any balance', ['Amount due', 'Zero balance', 'Credit'])}
-            {select('flag', 'All flags', [
-              ...new Set([
-                'Qualified',
-                'Collateral',
-                'JC',
-                'In claim',
-                'Up front',
-                'No invoice',
-                'No credit',
-                'NNP',
-                ...data.bonds.flatMap((b) => b.flags),
-              ]),
-            ])}
+            {select('flag', 'All flags', [...new Set([...bondFlags, ...data.bonds.flatMap((b) => b.flags)])])}
             <label className="field">
               Date field
               <select value={filter.when || 'issued'} onChange={(e) => update('when', e.target.value)}>
@@ -446,6 +746,15 @@ export function Directory({
           }}
         />
       </div>
+      {renderBond?.({
+        ids: rows.map((b) => b.id),
+        goTo: (position) => {
+          const target = rows[position]
+          if (!target) return
+          setPage(Math.floor(position / 20))
+          openBond(target.id)
+        },
+      })}
     </>
   )
 }
@@ -679,7 +988,10 @@ export function Maintenance({ data, save, log }: Context) {
     .filter(
       (r) =>
         r.kind === kind &&
-        (r.code + ' ' + r.name + ' ' + r.category).toLowerCase().includes(query.toLowerCase()),
+        [r.code, r.name, r.category, r.address, r.email, r.phone, r.fax, r.county, r.courtType, r.underwriter]
+          .join(' ')
+          .toLowerCase()
+          .includes(query.toLowerCase()),
     )
     .sort((a, b) => a.name.localeCompare(b.name))
   useLogFilter(log, 'Searched ' + kind, query)
@@ -750,6 +1062,13 @@ export function Maintenance({ data, save, log }: Context) {
                     <th>Lead time</th>
                   </>
                 )}
+                {data.demo && kind !== 'Bond type' && (
+                  <>
+                    {kind === 'Court' && <th>County / assignment</th>}
+                    <th>Contact</th>
+                    <th>Status</th>
+                  </>
+                )}
                 <th>Linked bonds</th>
                 <th />
               </tr>
@@ -764,6 +1083,18 @@ export function Maintenance({ data, save, log }: Context) {
                       <td>{r.category}</td>
                       <td>{r.term} yr</td>
                       <td>{r.lead} days</td>
+                    </>
+                  )}
+                  {data.demo && kind !== 'Bond type' && (
+                    <>
+                      {kind === 'Court' && (
+                        <td>{[r.courtType, r.county, r.underwriter].filter(Boolean).join(' · ') || '—'}</td>
+                      )}
+                      <td>
+                        {[r.address, r.phone, r.email, r.fax && 'Fax ' + r.fax].filter(Boolean).join(' · ') ||
+                          '—'}
+                      </td>
+                      <td>{r.inactive ? 'Inactive' : 'Active'}</td>
                     </>
                   )}
                   <td>{data.bonds.filter((b) => b[field] === r.name).length}</td>
@@ -810,6 +1141,9 @@ export function Maintenance({ data, save, log }: Context) {
                 Code
                 <input required value={edit.code} onChange={(e) => set({ ...edit, code: e.target.value })} />
               </label>
+              {data.demo && !data.staging && kind !== 'Bond type' && (
+                <ReferenceFields r={edit} change={set} data={data} />
+              )}
               {kind === 'Bond type' && (
                 <>
                   <label className="field">

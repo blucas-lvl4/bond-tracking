@@ -1,0 +1,100 @@
+.bl,
+.bl-print {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.bl label,
+.bl-actions,
+.bl-summary,
+.bl-totals {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.bl label {
+  cursor: pointer;
+}
+.bl input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  cursor: pointer;
+}
+.bl > small,
+.bl-lines small {
+  display: block;
+  line-height: 1.45;
+  margin-top: 3px;
+}
+.bl .table-scroll {
+  max-height: 360px;
+}
+.bl .bl-lines {
+  min-width: 490px;
+  font-size: 12px;
+}
+.bl .bl-lines :is(td, th) {
+  vertical-align: top;
+  padding: 10px 7px;
+}
+.bl .bl-lines th {
+  position: sticky;
+  top: 0;
+}
+.bl .bl-lines td:nth-last-child(3) {
+  white-space: normal;
+  min-width: 187px;
+  max-width: 300px;
+}
+.bl .bl-lines tr[data-checked='true'] {
+  background: var(--tint);
+}
+.bl .bl-lines :is(td, th):nth-last-child(-n + 2),
+.bl-print .bl-lines :is(td, th):nth-last-child(-n + 2) {
+  text-align: right;
+}
+.bl-summary {
+  justify-content: space-between;
+}
+.bl-totals {
+  gap: 5px 15px;
+}
+.bl-totals b {
+  margin-left: 2px;
+}
+.bl-email {
+  background: var(--soft);
+  border-radius: 9px;
+  padding: 14px;
+  font-size: 13px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 8px;
+}
+.bl-email details {
+  width: 100%;
+}
+.bl-email summary {
+  cursor: pointer;
+  color: var(--accent);
+  padding-block: 4px;
+}
+.bl-email strong[role='status'] {
+  color: var(--green);
+}
+@media print {
+  .bl-print .bl-totals {
+    margin-block: 12pt;
+    justify-content: flex-end;
+    font-size: 11pt;
+  }
+  .bl-print .bl-lines small {
+    font-size: 8pt;
+  }
+  .bl-print .bl-lines :is(td, th) {
+    vertical-align: top;
+  }
+}

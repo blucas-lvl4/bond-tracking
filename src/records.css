@@ -1292,3 +1292,31 @@ dialog.sf-modal:not([open]) {
 .sf-stored .sf-preview > span:last-child {
   min-width: 0;
 }
+.bt-package-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 0;
+  cursor: pointer;
+}
+.bt-package-row small {
+  margin-left: auto;
+}
+.bt-package-preview {
+  margin-top: 18px;
+  display: grid;
+  gap: 16px;
+}
+.bt-package-preview .sf-sheet {
+  width: 100%;
+  display: block;
+  background: white;
+}
+@media print {
+  .bt-package-print .sf-sheet {
+    width: 100%;
+    max-height: 95vh;
+    display: block;
+  }
+}

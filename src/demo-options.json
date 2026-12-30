@@ -1,0 +1,25 @@
+{
+  "accountStatuses": [
+    "Due Now",
+    "1st Reminder",
+    "2nd Reminder",
+    "3rd Reminder",
+    "4th Reminder",
+    "5th Reminder",
+    "Due Upon Receipt",
+    "30 Days Past Due",
+    "60 Days Past Due",
+    "Status: Suspended",
+    "Turned over to Surety",
+    "In Claim",
+    "90 Days Past Due",
+    "Earned Premium",
+    "Not Due",
+    "Unissued",
+    "Closed Bond",
+    "Renewal",
+    "Informally Closed",
+    "120+ Days Past Due"
+  ],
+  "mailTargets": ["Default", "Principal", "Attorney", "Paralegal", "Obligee", "Subagent", "Other"]
+}

@@ -1,0 +1,89 @@
+.finance .commission-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  gap: 14px 12px;
+}
+.commission-filters label.field:first-child {
+  grid-column: span 3;
+  min-width: 0;
+}
+.commission-filters .commission-check {
+  display: flex;
+  align-items: center;
+  min-height: 39px;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.commission-check input {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+}
+.commission-report .fin-toolbar > div {
+  flex: 1 1 450px;
+}
+.commission-report .fin-toolbar .muted {
+  line-height: 1.5;
+  font-size: 13px;
+  max-width: 85ch;
+}
+.commission-breakdown {
+  border-top: 1px solid var(--line);
+}
+.commission-breakdown summary {
+  padding: 13px 20px;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+  color: var(--accent);
+  line-height: 1.6;
+}
+.commission-breakdown summary:hover {
+  background: var(--soft);
+}
+.commission-breakdown summary span {
+  color: var(--secondary);
+  display: inline-block;
+  margin-left: 16px;
+  font-weight: 400;
+}
+.finance .commission-summary :is(th, td) {
+  padding-block: 9px;
+}
+.commission-summary :is(th, td):not(:first-child),
+.commission-lines :is(th, td):nth-last-child(-n + 3) {
+  text-align: right;
+}
+.commission-lines td:last-child,
+.commission-summary tfoot {
+  font-weight: 600;
+}
+.commission-summary tfoot {
+  background: var(--soft);
+}
+.finance .commission-lines :is(th, td) {
+  padding: 11px 13px;
+}
+@container finance (max-width: 730px) {
+  .finance .commission-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .commission-filters label.field:first-child {
+    grid-column: 1/-1;
+  }
+  .commission-breakdown summary span {
+    display: block;
+  }
+}
+@container finance (max-width: 350px) {
+  .finance .commission-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media print {
+  .fin-print .commission-lines :is(th, td) {
+    font-size: 8pt;
+    padding-inline: 2pt;
+  }
+}

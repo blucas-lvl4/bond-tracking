@@ -12,11 +12,15 @@ import {
   Plus,
   Printer,
   Search,
+  Upload,
   X,
 } from 'lucide-react'
 import type { Bond, Context, Entry, Invoice, Party } from './types'
 import { date, downloadCSV, iso } from './common'
 import { QuickBooks } from './QuickBooks'
+import { InvoiceBatch } from './InvoiceBatch'
+import { AccountingBatches } from './AccountingBatches'
+import { BulkReceipts } from './BulkReceipts'
 import './finance.css'
 
 const batches = ['Daily', 'Bi-monthly', 'Monthly', '120+ Daily', 'Email']
@@ -63,6 +67,8 @@ function useBooks({ data, office }: Context, bondId = '') {
       if (!bond) continue
       const ids: Record<string, string> = {
         Principal: bond.principal,
+        Default: bond.principal,
+        Paralegal: bond.paralegal,
         Attorney: bond.attorney,
         Obligee: bond.obligee,
         Subagent: bond.subagent,
@@ -287,12 +293,13 @@ function PaperInvoice({ bill, demo }: { bill: Bill; demo: boolean }) {
       </p>
       <h3>Bill to</h3>
       <p>
-        {recipient?.name || bond.mailTo || 'Recipient unavailable'}
+        {recipient?.name || bond.otherRecipient || bond.mailTo || 'Recipient unavailable'}
         <br />
         {recipient?.company}
         <br />
-        {recipient?.address}
+        {[recipient?.address, recipient?.city, recipient?.state, recipient?.zip].filter(Boolean).join(', ')}
       </p>
+      {bond.invoiceNote && <p>{bond.invoiceNote}</p>}
       <h3>Bond {bondName(bond)}</h3>
       <p>
         {bond.type} · Case {bond.caseNumber}
@@ -791,12 +798,17 @@ function InvoiceDetail({
           </div>
           <div>
             <small>Bill to · {bond.mailTo || 'Principal'}</small>
-            {recipient?.name || 'Unassigned'}
-            <small>{recipient?.address}</small>
+            {recipient?.name || bond.otherRecipient || 'Unassigned'}
+            <small>
+              {[recipient?.address, recipient?.city, recipient?.state, recipient?.zip]
+                .filter(Boolean)
+                .join(', ')}
+            </small>
           </div>
           <div>
             <small>Description</small>
             {invoice.description || 'Bond premium'}
+            {bond.invoiceNote && <small>Invoice note · {bond.invoiceNote}</small>}
           </div>
         </div>
         <div className="table-scroll">
@@ -898,13 +910,16 @@ function FinanceView(ctx: FinanceProps) {
   const sample = data.demo && !data.staging
   const [quickBooks, setQuickBooks] = useState<string | null>(null)
   const accounting = page === 'Accounting'
+  const canImport = accounting && sample && data.user.role === 'Staff'
+  const [batchTools, setBatchTools] = useState(false)
+  const [bulk, setBulk] = useState(false)
   const { print, layout } = usePrint(log)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('')
   const [batch, setBatch] = useState('')
   const [period, setPeriod] = useState('')
   const [offset, setOffset] = useState(0)
-  const [modal, setModal] = useState<'draft' | 'entry' | 'detail' | ''>('')
+  const [modal, setModal] = useState<'draft' | 'entry' | 'detail' | 'batch' | ''>('')
   const [id, setId] = useState('')
   const selected = bills.find((b) => b.invoice.id === id)
   const transactions = useMemo(() => ledger(posted), [posted])
@@ -917,7 +932,18 @@ function FinanceView(ctx: FinanceProps) {
     (filter === '120+ days'
       ? b.daysLate >= 120 && b.balance > 0 && b.invoice.status === 'Posted'
       : status(b) === filter)
-  const rows = bills.filter((b) => (!batch || b.invoice.batch === batch) && byStatus(b) && matches(b, query))
+  const rows = bills.filter(
+    (b) =>
+      (!batch ||
+        b.invoice.batch === batch ||
+        (sample &&
+          batch === '120+ Daily' &&
+          b.invoice.status === 'Posted' &&
+          b.balance > 0 &&
+          b.daysLate >= 120)) &&
+      byStatus(b) &&
+      matches(b, query),
+  )
   const printable = rows.filter((b) => b.invoice.status === 'Posted')
   const items = transactions.filter(
     (t) =>
@@ -942,12 +968,12 @@ function FinanceView(ctx: FinanceProps) {
     .filter(Boolean)
     .join(' · ')
   useEffect(() => {
-    if (quickBooks !== null) return
+    if (quickBooks !== null || bulk) return
     const timer = window.setTimeout(() => {
       void log('Viewed ' + page.toLowerCase(), view, bondId)
     }, 350)
     return () => window.clearTimeout(timer)
-  }, [page, view, query, bondId, quickBooks])
+  }, [page, view, query, bondId, quickBooks, bulk])
   useEffect(() => setOffset(0), [query, filter, period, batch, ctx.office])
   function detail(next: string) {
     setId(next)
@@ -1017,6 +1043,28 @@ function FinanceView(ctx: FinanceProps) {
     setQuickBooks(bill?.invoice.id ?? '')
     void log('Opened QuickBooks simulation', bill?.invoice.number || scope, bill?.bond.id || bondId)
   }
+  if (accounting && sample && canEdit && batchTools)
+    return (
+      <AccountingBatches
+        key={ctx.office}
+        posted={posted}
+        ctx={ctx}
+        close={() => {
+          setBatchTools(false)
+          void log('Closed accounting batch tools', scope)
+        }}
+      />
+    )
+  if (canImport && bulk)
+    return (
+      <BulkReceipts
+        key={ctx.office + '-' + data.user.id}
+        ctx={ctx}
+        bills={bills}
+        scope={scope}
+        close={() => setBulk(false)}
+      />
+    )
   if (sample && quickBooks !== null)
     return (
       <QuickBooks
@@ -1050,11 +1098,46 @@ function FinanceView(ctx: FinanceProps) {
           )}
         </div>
         <div className="fin-actions">
+          {sample && accounting && canEdit && (
+            <button
+              className="btn"
+              onClick={() => {
+                setBatchTools(true)
+                void log('Opened accounting batch tools', scope)
+              }}
+            >
+              <FileText /> Batch tools
+            </button>
+          )}
+          {canImport && (
+            <button
+              className="btn"
+              onClick={() => {
+                setBulk(true)
+                void log('Opened Bulk CR', scope, bondId)
+              }}
+            >
+              <Upload />
+              Bulk CR
+            </button>
+          )}
           {sample && (
             <button className="btn qb-launch" onClick={() => simulate()}>
               <BookOpen />
               QuickBooks Online
               <span>Demo</span>
+            </button>
+          )}
+          {!accounting && sample && (
+            <button
+              className="btn"
+              disabled={!printable.length}
+              onClick={() => {
+                setModal('batch')
+                void log('Opened batch invoice review', view, bondId)
+              }}
+            >
+              <FileText /> Batch review
             </button>
           )}
           {!accounting && (
@@ -1250,9 +1333,27 @@ function FinanceView(ctx: FinanceProps) {
         {accounting
           ? 'Negative amounts reduce the outstanding balance.'
           : sample
-            ? 'Use the QuickBooks Online demo to simulate invoice delivery and payments.'
+            ? batch === '120+ Daily'
+              ? 'Includes invoices assigned to this batch and outstanding invoices at least 120 days past due.'
+              : 'Use the QuickBooks Online demo to simulate invoice delivery and payments.'
             : 'Invoices stay in Bond Services. QuickBooks Online and email delivery are not connected.'}
       </p>
+      {sample && !accounting && modal === 'batch' && (
+        <Modal
+          title="Invoice batch review"
+          subtitle={[scope, batch || 'All batches', filter].filter(Boolean).join(' · ')}
+          close={close}
+        >
+          <InvoiceBatch
+            ctx={ctx}
+            scope={[scope, batch || 'All batches', filter].filter(Boolean).join(' · ')}
+            bills={printable}
+            printInvoices={printInvoices}
+            print={print}
+            close={close}
+          />
+        </Modal>
+      )}
       {modal === 'draft' && (
         <DraftForm ctx={ctx} bonds={bonds} existing={selected?.invoice} close={close} done={detail} />
       )}
@@ -1275,6 +1376,16 @@ function FinanceView(ctx: FinanceProps) {
   )
 }
 
+import { CommissionFilters, CommissionSummary } from './CommissionReports'
+import { ageIndex, ageLabels, agingAt, agingSummary, agingViews, type AgingView } from './aging'
+import {
+  buildCommissionReport,
+  commissionCsv,
+  commissionDefaults,
+  commissionNames,
+  isCommission,
+} from './commissionMath'
+
 const reportTypes = {
   Aging: 'Due',
   'Bond renewals': 'Renewed',
@@ -1290,7 +1401,7 @@ const reportTypes = {
 } as const
 type ReportName = keyof typeof reportTypes
 type ReportRow = { id?: string; cells: string[] }
-type Report = { columns: string[]; rows: ReportRow[]; note: string; total: string }
+type Report = { columns: string[]; rows: ReportRow[]; note: string; total: string; footer?: string[] }
 function buildReport(
   name: ReportName,
   books: ReturnType<typeof useBooks>,
@@ -1298,6 +1409,9 @@ function buildReport(
   to: string,
   surety: string,
   court: string,
+  asOf: string,
+  view: AgingView,
+  byBank: boolean,
 ): Report {
   const { bonds, posted, parties } = books
   const inRange = (date: string) => !!date && (!from || date >= from) && (!to || date <= to)
@@ -1306,21 +1420,27 @@ function buildReport(
   const scope = posted.filter((b) => keep(b.bond))
   const principal = (b: Bond) => parties.get(b.principal)?.name || '—'
   if (name === 'Aging' || name === 'Surety detail unpaid 120+') {
-    const unpaid = scope
+    const unpaid = (asOf ? agingAt(scope, asOf) : scope)
       .filter((b) => inRange(b.invoice.due) && b.balance > 0 && (name === 'Aging' || b.daysLate >= 120))
       .sort(byDue)
-    const bucket = (d: number) =>
-      d >= 120
-        ? '120+ days'
-        : d > 90
-          ? '91–119 days'
-          : d > 60
-            ? '61–90 days'
-            : d > 30
-              ? '31–60 days'
-              : d
-                ? '1–30 days'
-                : 'Current'
+    const note = 'Outstanding posted invoices as of ' + date(asOf || localDate())
+    const total = usd(sum(unpaid, (b) => b.balance)) + ' outstanding'
+    if (asOf && view !== 'Invoice detail') {
+      const summary = agingSummary(unpaid, parties, view)
+      const cells = (g: typeof summary.total) => [
+        g.name,
+        String(g.count),
+        ...g.buckets.map(usd),
+        usd(g.balance),
+      ]
+      return {
+        columns: [view, 'Invoices', ...ageLabels, 'Balance'],
+        rows: summary.groups.map((g) => ({ cells: cells(g) })),
+        footer: cells(summary.total),
+        note: note + (view === 'Law firm' ? ' · Grouped by principal when no firm is listed' : ''),
+        total,
+      }
+    }
     return {
       columns: ['Bond', 'Principal', 'Surety', 'Invoice', 'Due', 'Age', 'Balance'],
       rows: unpaid.map((b) => ({
@@ -1331,17 +1451,19 @@ function buildReport(
           b.bond.surety,
           b.invoice.number,
           date(b.invoice.due),
-          bucket(b.daysLate),
+          ageLabels[ageIndex(b.daysLate)],
           usd(b.balance),
         ],
       })),
-      note: 'Outstanding posted invoices as of ' + date(localDate()),
-      total: usd(sum(unpaid, (b) => b.balance)) + ' outstanding',
+      note,
+      total,
     }
   }
   if (name === 'Cash receipts' || name === 'Ledger summary') {
     const cash = name === 'Cash receipts'
-    const lines = ledger(scope).filter((t) => inRange(t.date) && (!cash || t.type === 'Receipt'))
+    const basis = (t: LedgerRow) => (byBank ? t.entry?.depositDate || '' : t.date)
+    const lines = ledger(scope).filter((t) => inRange(basis(t)) && (!cash || t.type === 'Receipt'))
+    if (byBank) lines.sort((a, b) => basis(b).localeCompare(basis(a)))
     const value = (t: LedgerRow) => (cash ? -t.amount : t.amount)
     return {
       columns: [
@@ -1350,7 +1472,7 @@ function buildReport(
         'Posted',
         cash ? 'Paid by' : 'Entry',
         'Reference',
-        cash ? 'Deposited' : 'Principal',
+        byBank ? 'Bank date' : cash ? 'Deposited' : 'Principal',
         cash ? 'Receipt' : 'Ledger change',
       ],
       rows: lines.map((t) => ({
@@ -1365,9 +1487,11 @@ function buildReport(
           usd(value(t)),
         ],
       })),
-      note: cash
-        ? 'Payments applied to posted invoices'
-        : 'Invoiced amounts plus adjustments, less receipts and returned premiums',
+      note: byBank
+        ? 'By bank date · Excludes receipts without a deposit date'
+        : cash
+          ? 'Payments applied to posted invoices'
+          : 'Invoiced amounts plus adjustments, less receipts and returned premiums',
       total: usd(sum(lines, value)) + (cash ? ' received' : ' net change'),
     }
   }
@@ -1450,16 +1574,31 @@ function buildReport(
 export function Reports(ctx: Context) {
   const books = useBooks(ctx)
   const { print, layout } = usePrint(ctx.log)
-  const [name, setName] = useState<ReportName>('Aging')
+  const sample = ctx.data.demo && !ctx.data.staging
+  type Selection = ReportName | (typeof commissionNames)[number]
+  const [selection, setSelection] = useState<Selection>('Aging')
+  const name = !sample && isCommission(selection) ? 'Aging' : selection
+  const [filters, setFilters] = useState(commissionDefaults)
+  const [cutoff, setCutoff] = useState('')
+  const [view, setView] = useState<AgingView>('Invoice detail')
+  const [bank, setBank] = useState(false)
+  const asOf = sample && name === 'Aging' ? cutoff || localDate() : ''
+  const cash = sample && name === 'Cash receipts'
+  const byBank = cash && bank
   const [surety, setSurety] = useState('')
   const [court, setCourt] = useState('')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [offset, setOffset] = useState(0)
-  const report = useMemo(
-    () => buildReport(name, books, from, to, surety, court),
-    [name, books, from, to, surety, court],
+  const report = useMemo<Report | ReturnType<typeof buildCommissionReport>>(
+    () =>
+      isCommission(name)
+        ? buildCommissionReport(name, books, from, to, filters, ctx.data)
+        : buildReport(name, books, from, to, surety, court, asOf, view, byBank),
+    [name, books, from, to, surety, court, filters, ctx.data, asOf, view, byBank],
   )
+  const commission = 'groups' in report ? report : null
+  const footer = 'footer' in report ? report.footer : undefined
   const options = (key: 'surety' | 'court') =>
     [...new Set(ctx.data.bonds.map((b) => b[key]).filter(Boolean))].sort()
   const count = report.rows.length
@@ -1473,7 +1612,15 @@ export function Reports(ctx: Context) {
         : to
           ? 'Through ' + date(to)
           : 'All dates'
-  const scope = [ctx.office || 'All offices', surety, court, range].filter(Boolean).join(' · ')
+  const basis = asOf ? view + ' · As of ' + date(asOf) : cash ? (byBank ? 'Bank date' : 'Posted date') : ''
+  const scope = [
+    ctx.office || 'All offices',
+    ...(commission ? [commission.scope] : [surety, court]),
+    basis,
+    asOf ? 'Due · ' + range : range,
+  ]
+    .filter(Boolean)
+    .join(' · ')
   const target = [name, scope, count + ' rows'].join(' · ')
   useEffect(() => {
     setOffset(0)
@@ -1483,11 +1630,13 @@ export function Reports(ctx: Context) {
     return () => window.clearTimeout(timer)
   }, [target])
   const table = (paper = false) => (
-    <table>
+    <table className={commission ? 'commission-lines' : undefined}>
       <thead>
         <tr>
-          {report.columns.map((c) => (
-            <th key={c}>{c}</th>
+          {report.columns.map((c, i) => (
+            <th key={c} className={footer && i > 0 ? 'fin-money' : undefined}>
+              {c}
+            </th>
           ))}
         </tr>
       </thead>
@@ -1495,7 +1644,7 @@ export function Reports(ctx: Context) {
         {(paper ? report.rows : report.rows.slice(current * size, current * size + size)).map((r, i) => (
           <tr key={i}>
             {r.cells.map((value, j) => (
-              <td key={j}>
+              <td key={j} className={footer && j > 0 ? 'fin-money' : undefined}>
                 {!paper && !j && r.id ? (
                   <button className="fin-link" onClick={() => ctx.openBond(r.id!)}>
                     {value}
@@ -1509,13 +1658,29 @@ export function Reports(ctx: Context) {
           </tr>
         ))}
       </tbody>
+      {footer && count > 0 && (
+        <tfoot>
+          <tr>
+            {footer.map((value, i) => (
+              <th key={i} className={i > 0 ? 'fin-money' : undefined}>
+                {value}
+              </th>
+            ))}
+          </tr>
+        </tfoot>
+      )}
     </table>
   )
   async function exportCsv() {
     await ctx.log('Exported CSV', target)
+    const suffix = asOf
+      ? view.toLowerCase().replaceAll(' ', '-') + '-as-of-' + asOf
+      : (byBank ? 'bank-date-' : '') + localDate()
     downloadCSV(
-      (ctx.data.demo ? 'sample-' : '') + name.toLowerCase().replaceAll(' ', '-') + '-' + localDate(),
-      [report.columns, ...report.rows.map((r) => r.cells)],
+      (ctx.data.demo ? 'sample-' : '') + name.toLowerCase().replaceAll(' ', '-') + '-' + suffix,
+      commission
+        ? commissionCsv(commission)
+        : [report.columns, ...report.rows.map((r) => r.cells), ...(footer ? [footer] : [])],
     )
   }
   function printReport() {
@@ -1529,6 +1694,7 @@ export function Reports(ctx: Context) {
         <p>{scope}</p>
         <p>{report.note}</p>
         <h3>{report.total}</h3>
+        {commission && <CommissionSummary report={commission} paper />}
         {table(true)}
       </section>,
       target,
@@ -1554,41 +1720,87 @@ export function Reports(ctx: Context) {
           </button>
         </div>
       </div>
-      <div className="panel fin-filters">
+      <div className={commission ? 'panel fin-filters commission-filters' : 'panel fin-filters'}>
         <label className="field">
           Report
-          <select value={name} onChange={(e) => setName(e.target.value as ReportName)}>
+          <select
+            value={name}
+            onChange={(e) => {
+              setSelection(e.target.value as Selection)
+              setFilters(commissionDefaults)
+            }}
+          >
             {Object.keys(reportTypes).map((n) => (
               <option key={n}>{n}</option>
             ))}
+            {sample && (
+              <optgroup label="Sample commissions and payments">
+                {commissionNames.map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </label>
+        {asOf && (
+          <>
+            <label className="field">
+              As of
+              <input type="date" value={asOf} onChange={(e) => setCutoff(e.target.value)} />
+            </label>
+            <label className="field">
+              Aging view
+              <select value={view} onChange={(e) => setView(e.target.value as AgingView)}>
+                {agingViews.map((v) => (
+                  <option key={v} value={v}>
+                    {v === 'Invoice detail' ? v : v + ' summary'}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
+        )}
+        {cash && (
+          <label className="field">
+            Date basis
+            <select value={byBank ? 'bank' : 'posted'} onChange={(e) => setBank(e.target.value === 'bank')}>
+              <option value="posted">Posted date</option>
+              <option value="bank">Bank date</option>
+            </select>
+          </label>
+        )}
         <label className="field">
-          {reportTypes[name]} from
+          {isCommission(name) ? 'From' : byBank ? 'Bank date from' : reportTypes[name] + ' from'}
           <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} />
         </label>
         <label className="field">
-          Through
+          {commission ? 'To' : 'Through'}
           <input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} />
         </label>
-        <label className="field">
-          Surety
-          <select value={surety} onChange={(e) => setSurety(e.target.value)}>
-            <option value="">All sureties</option>
-            {options('surety').map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
-          Court
-          <select value={court} onChange={(e) => setCourt(e.target.value)}>
-            <option value="">All courts</option>
-            {options('court').map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
-        </label>
+        {commission && isCommission(name) ? (
+          <CommissionFilters name={name} filters={filters} set={setFilters} choices={commission.choices} />
+        ) : (
+          <>
+            <label className="field">
+              Surety
+              <select value={surety} onChange={(e) => setSurety(e.target.value)}>
+                <option value="">All sureties</option>
+                {options('surety').map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Court
+              <select value={court} onChange={(e) => setCourt(e.target.value)}>
+                <option value="">All courts</option>
+                {options('court').map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
+              </select>
+            </label>
+          </>
+        )}
         <button
           className="btn"
           onClick={() => {
@@ -1596,25 +1808,32 @@ export function Reports(ctx: Context) {
             setTo('')
             setCourt('')
             setSurety('')
+            setFilters(commissionDefaults)
+            setCutoff('')
+            setView('Invoice detail')
+            setBank(false)
           }}
         >
           Reset
         </button>
       </div>
-      <section className="panel fin-list fin-report">
+      <section
+        className={commission ? 'panel fin-list fin-report commission-report' : 'panel fin-list fin-report'}
+      >
         <div className="fin-toolbar">
           <div>
             <h2>{name}</h2>
             <div className="muted">{report.note}</div>
           </div>
-          <b>{report.total}</b>
+          <b aria-live="polite">{report.total}</b>
         </div>
+        {commission && <CommissionSummary report={commission} />}
         <div className="table-scroll">{table()}</div>
         {!count && (
           <div className="fin-empty">
             {from && to && from > to
               ? 'Choose an end date on or after the start date.'
-              : 'No records matched these filters.'}
+              : commission?.error || 'No records matched these filters.'}
           </div>
         )}
         <Pager

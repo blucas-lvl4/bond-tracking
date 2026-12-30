@@ -4,14 +4,24 @@ This implementation models the screens and options visible in the existing track
 
 | Workflow | Implemented | Confirm before rollout |
 | --- | --- | --- |
-| Bond search | Quick search plus class, type, office, status, dates, value, flags, court, surety, agent, underwriter and balance filters | Saved searches, all legacy account-aging codes and search exceptions |
-| Case and parties | Required case, class, type, office and principal. Optional obligee, attorney, paralegal and subagent. Linked parties cannot be reassigned to another role | Multiple parties per role, firm branches, alternate addresses and per-party invoice routing |
-| Lifecycle | Unissued draft, issue, renewal, status changes, anniversary, hearing, special notice, closure and exoneration dates | Exact status transitions, special notice schedules, credit handling and package templates |
-| Contact records | Separate entity roles, firm and contact search, linked bonds and inline contact creation | Current firm matching uses the company name. Reconcile permanent identifiers on migration |
-| Notes and files | Pinned and tagged notes, edit history and encrypted attachments | Scan limits, virus scanning, retention, legal holds, multiple source links and exception procedure |
-| Billing | Invoice drafts, posting, individual and batch print, payment allocation, ledger, adjustments and return premiums | Billing periods, multiyear discounts, fees, reminder rules and refund approvals |
-| Reporting | Aging, issued bonds, completed renewals, upcoming renewals, exonerations, special notices, renewal exceptions, cash receipts, ledger, business summary and aged surety detail | Verify totals and date boundaries. Commission formulas and surety disbursements require approved business rules |
-| Administration | Bond types, term and lead time, courts and sureties. Externally managed accounts and roles | Remaining code tables, employee provisioning, office access policies and separation of duties |
+| Bond search | Quick search, grouped contact, attorney, date, invoice, receipt, account status and balance filters. Browse the sorted results from the bond | Saved searches, custom codes and exceptions |
+| Case and parties | Required case, class, type, office and principal. Optional obligee, attorney, paralegal and subagent. Linked roles, structured contact addresses, firm branches and inactive subagents | Multiple contacts per role, name collision resolution and alternate mailing addresses |
+| Lifecycle | Unissued drafts, Save & new, issue, renewal, manual collection statuses, multi-term anniversary suggestion, custom date, closure and exoneration dates | Exact transitions, reminder schedules, credit handling and approved forms |
+| Notes and files | Pinned and tagged notes, edit history, encrypted attachments, generated sample packages and print selection | Retention, scanning, legal holds and destructive actions. The demo keeps audit history and omits permanent deletion |
+| Billing | Drafts, posting, per-recipient batch review, summary and invoice printing, mock email, split receipts, CSV import, adjustments, returns, sample refunds, ledger selection and check tracking | Billing calendar, rate tables, discount calculations, bank format, short-pay rules, check controls and approval limits |
+| Reporting | Aging by cutoff, law firm and principal, issued bonds, renewals, exonerations, special notices, exceptions, receipts, ledger, summary, aged detail and five commission and surety reports | Reconcile sample calculations against approved accounting examples |
+| Administration | Bond types, terms, lead times, court assignments, county, sureties, contact details and active status. Externally managed accounts and roles | Remaining code tables, employee provisioning, office permissions and separation of duties |
+
+## Sample accounting rules
+
+The [demo walkthrough](preview.md#search-collections-and-batch-processing) describes how to try these features. These assumptions describe the simulation only. The source review used visible controls and labels, without submitting transactions or extracting customer records.
+
+- The premium entered on a bond is the amount used for its draft. The discount is informational. The suggested anniversary advances by the configured term times the number of terms. A manual account status overrides automatic aging.
+- Aging reconstructs balances from currently posted invoices issued through the cutoff and entries dated on or before that day. Dates reflect corrections. The law firm summary uses linked firm, attorney company, then principal. Draft state history is outside this calculation.
+- Bulk CR accepts UTF-8 CSV up to 10 MB and 500 rows with Invoice, Amount and Reference, and optional Bond and Paid by columns. A settlement date populates posting and bank dates. Repeated invoice/reference pairs are rejected. Current rejection downloads include the rejected input fields, while saved history keeps only row numbers and reasons. Never supply a real bank export.
+- Receipt corrections are held separately from immutable postings. A batch requires unchanged receipt revisions or invoice balances at confirmation. Return premium reduces a charge. A sample refund offsets an existing credit through a positive adjustment. The audit trail records the reference and individual entries.
+- Sample sales commissions use issued premiums and subagent estimates use receipts. The default illustrative rate is 10% and can be changed for the report. Configured court assignments take priority. Missing assignments use the most frequent named underwriter on issued bonds within scope, breaking ties alphabetically. Sample county labels are used when no county is recorded.
+- Surety estimates apply the bond's percentage to each receipt, rounding to cents. A simulated check stores the payee and rate for that receipt. All receipts on a check must share a named surety. Check records have no connection to banks or QuickBooks.
 
 ## Working assumptions
 

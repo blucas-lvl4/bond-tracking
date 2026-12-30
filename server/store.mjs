@@ -132,8 +132,27 @@ export class Store {
   data(user) {
     const data = { user, demo: this.demo, staging: !!this.staging }
     for (const collection of Object.values(collections)) data[collection] = []
+    const corrections = new Map()
     for (const row of this.db.prepare('SELECT kind,body FROM active_records ORDER BY rowid DESC').iterate()) {
+      if (this.demo && row.kind === 'receiptInfo') {
+        const info = JSON.parse(row.body)
+        corrections.set(info.id, info)
+        continue
+      }
       data[collections[row.kind]].push(JSON.parse(row.body))
+    }
+    for (const e of data.entries) {
+      const corrected = corrections.get(e.id)
+      if (corrected)
+        Object.assign(e, {
+          originalDate: e.date,
+          date: corrected.date,
+          suretyCheck: corrected.suretyCheck,
+          checkPayee: corrected.checkPayee,
+          checkPercent: corrected.checkPercent,
+          suretyDate: corrected.suretyDate,
+          revision: corrected.revision,
+        })
     }
     return data
   }
