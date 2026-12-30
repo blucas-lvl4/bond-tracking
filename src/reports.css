@@ -1,0 +1,228 @@
+.report-grid {
+  display: grid;
+  grid-template-columns: 244px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.report-library {
+  position: sticky;
+  top: 86px;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 105px);
+}
+.reports .report-browse {
+  display: none;
+}
+.report-search {
+  padding: 12px 14px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.report-search > div,
+.report-heading,
+.report-filterbar,
+.report-links h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.report-search > div {
+  margin-bottom: 8px;
+}
+.report-search h2 {
+  font-size: 15px;
+  padding-left: 3px;
+}
+.report-search .icon-btn {
+  height: 30px;
+  width: 30px;
+}
+.report-links {
+  padding: 14px 9px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--raised) transparent;
+}
+.report-links section + section {
+  margin-top: 15px;
+}
+.report-links h3 {
+  margin: 0 10px 5px;
+  text-transform: uppercase;
+  font-weight: 600;
+  font-size: 10.5px;
+  letter-spacing: 0.085em;
+  color: var(--muted);
+}
+.report-links h3 span {
+  font-size: 11px;
+  letter-spacing: 0;
+}
+.report-links button:not(.fin-link) {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  padding: 8px 9px;
+  gap: 9px;
+  width: 100%;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--secondary);
+  line-height: 1.4;
+  border-radius: 8px;
+}
+.report-links button:not(.fin-link):hover {
+  background: var(--soft);
+  color: var(--text);
+}
+.report-links button[aria-current]:not(.fin-link) {
+  background: var(--tint);
+  color: var(--accent);
+  font-weight: 600;
+}
+.report-links svg {
+  flex-shrink: 0;
+}
+.report-links span {
+  flex: 1;
+}
+.report-links h3 span {
+  flex: 0;
+}
+.report-none {
+  padding: 6px 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.report-workspace {
+  min-width: 0;
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.report-heading {
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.report-heading h2 {
+  font-size: 19px;
+  letter-spacing: -0.035em;
+}
+.report-controls {
+  padding: 14px 20px 20px;
+}
+.report-filterbar {
+  margin-bottom: 12px;
+  font-size: 12.5px;
+}
+.report-filterbar h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--secondary);
+}
+.report-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr));
+  align-items: end;
+  gap: 13px 14px;
+}
+.report-filters .field {
+  min-width: 0;
+}
+.report-filters :is(input:not([type='checkbox']), select) {
+  width: 100%;
+  font-size: 13px;
+}
+.report-updates {
+  display: flex;
+  gap: 12px;
+  padding-top: 16px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.report-workspace .fin-toolbar > div {
+  flex: 1 1 330px;
+}
+.report-workspace .fin-toolbar .muted {
+  font-size: 13px;
+  max-width: 88ch;
+  line-height: 1.55;
+}
+.report-workspace .fin-toolbar b {
+  font-size: 18px;
+}
+.report-workspace .fin-report tfoot {
+  background: var(--soft);
+}
+.report-workspace .fin-report tfoot th {
+  color: var(--text);
+  border-top: 1px solid var(--line);
+}
+.report-workspace .fin-report tbody td:last-child {
+  font-weight: 550;
+}
+@container finance (max-width: 980px) {
+  .report-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .reports .report-browse {
+    display: inline-flex;
+  }
+  .report-library {
+    display: none;
+    position: static;
+    max-height: min(60dvh, 525px);
+  }
+  .report-library.is-open {
+    display: flex;
+  }
+  .report-links {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+    gap: 16px;
+  }
+  .report-links section + section {
+    margin: 0;
+  }
+}
+@container finance (max-width: 630px) {
+  .report-heading,
+  .report-controls,
+  .report-workspace .fin-toolbar {
+    padding: 14px;
+  }
+  .reports .page-head {
+    margin-bottom: 16px;
+  }
+  .report-heading .fin-actions {
+    gap: 7px;
+  }
+  .report-heading .fin-actions .btn {
+    padding: 7px 10px;
+    font-size: 12px;
+    min-height: 35px;
+    gap: 5px;
+  }
+  .report-filters {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+    gap: 10px;
+  }
+  .report-workspace {
+    gap: 14px;
+  }
+}
+@container finance (max-width: 415px) {
+  .report-heading .fin-actions svg {
+    display: none;
+  }
+  .report-heading .fin-actions .btn {
+    padding-inline: 7px;
+  }
+}

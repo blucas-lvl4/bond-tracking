@@ -9,7 +9,7 @@ This implementation models the screens and options visible in the existing track
 | Lifecycle | Unissued drafts, Save & new, issue, renewal, manual collection statuses, multi-term anniversary suggestion, custom date, closure and exoneration dates | Exact transitions, reminder schedules, credit handling and approved forms |
 | Notes and files | Pinned and tagged notes, edit history, encrypted attachments, generated sample packages and print selection | Retention, scanning, legal holds and destructive actions. The demo keeps audit history and omits permanent deletion |
 | Billing | Drafts, posting, per-recipient batch review, summary and invoice printing, mock email, split receipts, CSV import, adjustments, returns, sample refunds, ledger selection and check tracking | Billing calendar, rate tables, discount calculations, bank format, short-pay rules, check controls and approval limits |
-| Reporting | Aging by cutoff, law firm and principal, issued bonds, renewals, exonerations, special notices, exceptions, receipts, ledger, summary, aged detail and five commission and surety reports | Reconcile sample calculations against approved accounting examples |
+| Reporting | [Searchable library, aging and collections, bond reports, exceptions, accounting summaries, commissions, surety payments, notice and check updates, print, CSV and simulated email](preview.md#reporting-walkthrough) | Compare calculations, exception criteria, recipients and layouts with approved examples |
 | Accounting | [Cash receipt allocation, CSV history, posting and bank date changes, reversal entries, line adjustments and individual return and refund checks](preview.md#accounting-walkthrough) | Bank CSV format and statuses, settlement rules, short-pay thresholds, reversal eligibility and required approvals |
 | Administration | [Users, court commissions, roles, permissions, access previews, offices, invoice settings and four code tables](administration.md). Maintenance lists include bond types, courts and sureties. | Approved commission and surety rate cards, access policies, Microsoft Entra sign-in, scheduled delivery and E-Wheel processing |
 
@@ -25,6 +25,15 @@ The [demo walkthrough](preview.md#search-collections-and-batch-processing) descr
 - The demo reverses a selected allocation in full with a new, linked negative receipt. The original entry remains visible. A reversal must be dated on or after the corrected posting and bank dates. It cannot reverse a receipt with a linked surety check or a previously reversed entry. Date-based reports include the offset from its own date. These eligibility rules are demo assumptions. No transactions were posted in the original application to test them.
 - Sample sales commissions use issued premiums and subagent estimates use receipts. The default illustrative rate is 10% and can be changed for the report. Configured court assignments take priority. Missing assignments use the most frequent named underwriter on issued bonds within scope, breaking ties alphabetically. Sample county labels are used when no county is recorded.
 - Surety estimates apply the bond's percentage to each receipt, rounding to cents. A simulated check stores the payee and rate for that receipt. All receipts on a check must share a named surety. Check records have no connection to banks or QuickBooks.
+
+## Reporting assumptions
+
+The review covered the report catalog and all 15 configuration forms. No report was run, exported, printed or emailed in the existing application. The demo uses the following interpretations pending a comparison with approved outputs.
+
+- **Over 60** starts at 61 days past due. **Over 90 collections** starts at 91 days and uses current Collection, Direct Collection (Surety) or Turned over to Surety status. **All bonds in collections** includes zero balances unless a due date range is applied. The 120+ surety detail lists unpaid posted invoices at least 120 days past due.
+- Renewals use completed events by transaction date. Issue premiums use available pre-renewal history. Reports flag missing original premiums and leave those amounts out of totals. The business summary uses current office and status for the selected issue dates.
+- Bank deposit reports omit undated deposits. Cash receipt categories use the invoice ledger code or a unique matching sample premium invoice. Other cases remain **Unmatched**. Receipt reversals offset the original on their own date.
+- The surety adjustment view uses signed posting-date adjustments and the current bond share. It excludes refund checks and return premiums. Estimates are for review only. The check shortcut accepts up to 500 eligible receipts for one surety and requires a reason. Saving a sample check or a notice date records the authenticated user and changes in the audit log.
 
 ## Working assumptions
 

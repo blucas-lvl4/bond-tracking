@@ -466,6 +466,26 @@ export function perform(store, user, action, input) {
       return ''
     }
     requireWriter(user)
+    if (action === 'noticedate') {
+      check(editableDemo(store, user), 'Notice date updates require the editable demo.', 403)
+      const old = store.read('bond', input.id)
+      currentVersion(old, input)
+      date(input.date, 'special notice')
+      check(input.date !== old.specialNotice, 'Choose a different special notice date.')
+      const reason = string(input.reason, 'reason', 240)
+      check(reason && !/[\x00-\x1f]/.test(reason), 'Enter a reason for changing the notice date.')
+      // Report tools only change the selected field. Reuse bond versioning so
+      // concurrent edits via the bond form cannot overwrite a notice update.
+      return store.save(
+        user,
+        'bond',
+        old,
+        { ...old, specialNotice: input.date, updatedAt: nextVersion(old) },
+        'Updated special notice date',
+        (old.number || old.caseNumber) + ' · ' + reason,
+        old.id,
+      )
+    }
     if (action === 'bulkarchive') {
       check(editableDemo(store, user), 'Upload history is available only in the editable demo.', 403)
       return archiveUploads(store, user, input)

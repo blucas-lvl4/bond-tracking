@@ -1,6 +1,8 @@
 import {
   fields,
   reportNames,
+  salesGroups,
+  suretyFormats,
   usd,
   type Field,
   type Name,
@@ -23,12 +25,42 @@ export function CommissionFilters({
   set: (next: Filters) => void
   choices: { field: Field; options: string[] }[]
 }) {
+  const adjustments = name === payments && filters.format === 'Adjustments'
   return (
     <>
+      {name === sales && (
+        <label className="field">
+          Report type
+          <select
+            value={filters.groupBy || (filters.byCounty ? 'County' : 'Agent')}
+            onChange={(e) => set({ ...filters, groupBy: e.target.value, byCounty: false })}
+          >
+            {salesGroups.map((group) => (
+              <option key={group} value={group}>
+                Group by {group}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {name === payments && (
+        <label className="field">
+          Report type
+          <select value={filters.format} onChange={(e) => set({ ...filters, format: e.target.value })}>
+            {suretyFormats.map((format) => (
+              <option key={format}>{format}</option>
+            ))}
+          </select>
+        </label>
+      )}
       {(name === agent || name === payments) && (
         <label className="field">
           Date basis
-          <select value={filters.basis} onChange={(e) => set({ ...filters, basis: e.target.value })}>
+          <select
+            disabled={adjustments}
+            value={adjustments ? 'Post Date' : filters.basis}
+            onChange={(e) => set({ ...filters, basis: e.target.value })}
+          >
             <option>Post Date</option>
             <option>Bank Deposit Date</option>
           </select>
@@ -46,7 +78,7 @@ export function CommissionFilters({
         </label>
       ))}
       {name === payments ? (
-        <>
+        !adjustments && (
           <label className="field">
             Payment status
             <select value={filters.status} onChange={(e) => set({ ...filters, status: e.target.value })}>
@@ -56,14 +88,7 @@ export function CommissionFilters({
               <option>Incomplete</option>
             </select>
           </label>
-          <label className="field">
-            Format
-            <select value={filters.format} onChange={(e) => set({ ...filters, format: e.target.value })}>
-              <option>Standard</option>
-              <option>By underwriter</option>
-            </select>
-          </label>
-        </>
+        )
       ) : (
         <label className="field">
           {filters.employeeRates && name !== agent ? 'Fallback rate (%)' : 'Sample rate (%)'}
@@ -88,27 +113,27 @@ export function CommissionFilters({
           Use employee rates
         </label>
       )}
-      {name === sales && (
-        <label className="commission-check">
-          <input
-            type="checkbox"
-            checked={filters.byCounty}
-            onChange={(e) => set({ ...filters, byCounty: e.target.checked })}
-          />
-          Group by County
-        </label>
-      )}
     </>
   )
 }
 
-export function CommissionSummary({ report, paper = false }: { report: Report; paper?: boolean }) {
+export function CommissionSummary({
+  report,
+  paper = false,
+  exportTotals,
+  onToggle,
+}: {
+  report: Report
+  paper?: boolean
+  exportTotals?: () => void
+  onToggle?: (shown: boolean) => void
+}) {
   if (!report.rows.length) return null
   const values = (row: Totals) => (
     <>
       <td>{row.count}</td>
       <td>{usd(row.base)}</td>
-      {report.surety && (
+      {report.surety && !report.adjustments && (
         <>
           <td>{usd(row.Paid)}</td>
           <td>{usd(row.Unpaid)}</td>
@@ -148,7 +173,10 @@ export function CommissionSummary({ report, paper = false }: { report: Report; p
     <details
       className="commission-breakdown"
       key={report.grouping}
-      open={report.grouping === 'County' || report.surety}
+      onToggle={(event) => {
+        if (event.currentTarget.matches(':focus-within')) onToggle?.(event.currentTarget.open)
+      }}
+      open={report.grouping !== 'Underwriter' || report.surety}
     >
       <summary>
         Totals by {report.grouping.toLowerCase()}
@@ -158,6 +186,9 @@ export function CommissionSummary({ report, paper = false }: { report: Report; p
         </span>
       </summary>
       <div className="table-scroll">{summary}</div>
+      <button className="fin-link" onClick={exportTotals}>
+        Export totals CSV
+      </button>
     </details>
   )
 }

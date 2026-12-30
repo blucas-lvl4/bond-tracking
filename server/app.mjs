@@ -37,6 +37,7 @@ const demoActions = new Set([
   'adminrole',
   'adminoffice',
   'bond',
+  'noticedate',
   'party',
   'note',
   'issue',
@@ -202,7 +203,8 @@ export function app(primary, authenticate, dist = 'dist', editor) {
         // A profile can be disabled or reassigned while an upload is arriving.
         user = asProfile()
         const candidate =
-          body?.payload?.bondId || (['bond', 'issue', 'renew'].includes(body?.action) && body?.payload?.id)
+          body?.payload?.bondId ||
+          (['bond', 'issue', 'renew', 'noticedate'].includes(body?.action) && body?.payload?.id)
         if (typeof candidate === 'string' && candidate.length < 128) bondId = candidate
         if (typeof body?.action === 'string' && /^[a-z]{1,32}$/.test(body.action)) attempted = body.action
         if (store.preview && body?.action !== 'log') {

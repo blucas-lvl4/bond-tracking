@@ -26,6 +26,18 @@ All examples use the separate sample workspace. Only the Staff login can save ch
 6. Use **Accounting → Batch tools** to correct the reporting date of a receipt, mark a sample surety check, apply adjustments, return premiums or offset a credit balance with a sample refund. Selections persist across pages and filters. Review the complete selection before confirming. No check, payment or external message is sent.
 7. From a bond's **Ledger**, select entries and print the ledger or linked invoices, or preview the email simulation. Check **History** to compare original and corrected entries. Under **Reports**, change the aging cutoff and grouping, switch the cash receipt date basis, or compare sales, underwriter, subagent and surety estimates. The sample assumptions appear on the reports.
 
+## Reporting walkthrough
+
+Open **Reports**. An unrestricted sample account sees the 15 reports reviewed in the original application plus **Renewal schedule**. Search by title or keyword, or use the A–Z button. On a smaller screen, choose **Browse reports**. The office selector applies to the results and filter choices. Switching reports or offices restores the relevant defaults.
+
+1. In **Aging**, choose an as-of date and try **Summary aging** by law firm, bond number or principal. Switch to **Detail aging**, **Over 60**, **Over 90 collections** or **All bonds in collections**. The optional due dates further limit the invoices. Open a linked bond to inspect its ledger.
+2. In **Bonds issued**, compare detail with a summary by class. In **Bond renewals**, compare detail with a summary by county. **Renewal schedule** looks forward to open anniversaries. **Daily renewal exceptions** lists open bonds due today or earlier. **Special notice** accepts a single date or a range. Setting one clears the other.
+3. In **Cash receipts**, switch between bank deposit and posting dates. Compare **Surety company**, **New/renewal** and **Detail** for the same period. In **Ledger summary**, compare detail with debits and credits by ledger code and entry type.
+4. In **Sales commissions**, group by county, type, office or agent. Underwriter reports distinguish the underwriter on a bond from the underwriter assigned to a court. Expand **Totals by** to download the grouped totals separately. **Subagent commissions** uses receipts on posted invoices.
+5. In **Surety payments**, compare the standard, principal address, adjustment and underwriter layouts. With check permissions, choose **Update check number** to select eligible unpaid receipts for one surety. Review the estimated share and supply a fictional check number, date and reason. **Record check** changes the shared sample ledger. To correct an existing sample check, use **Accounting → Batch tools → Surety checks**.
+6. With bond editing and bond reporting permissions, choose **Special notice → Update special notice date**. Select one fictional bond, enter the date and reason, then review the old and new dates. Confirming changes the sample bond and shows it in the updated report. No notice is sent.
+7. **Print** includes all matching pages. **Export CSV** includes the complete filtered table with numeric monetary values. **Email preview** uses fictional addresses and simulates an attachment and delivery. No message leaves the browser. In **Audit log**, select **Reports and related updates** to find report activity and recorded notice and check changes within your access. The email simulation logs recipient counts without storing addresses or message text.
+
 ## Accounting walkthrough
 
 Use only fictional payments, references and file names. These steps change the shared editor demo. The Viewer stays read-only. No payment, bank request, email, or check leaves the application.

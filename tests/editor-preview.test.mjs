@@ -765,6 +765,82 @@ test('report grants isolate office notice names from commission rules even after
   }
 })
 
+test('report notice dates require bond editing, report access and the selected office, with an isolated audit trail', async (t) => {
+  const { start, get, send, request } = fixture(t)
+  await start()
+  const { admin, bonds } = await get(staff)
+  const sam = profileApi(request, 'sam')
+  const local = bonds.find((b) => b.office === 'San Diego' && b.specialNotice)
+  const viewerBond = (await get(viewer)).bonds.find((b) => b.id === local.id)
+  const outside = bonds.find((b) => !['Los Angeles', 'San Diego'].includes(b.office))
+  const change = {
+    id: local.id,
+    updatedAt: local.updatedAt,
+    date: '2034-08-15',
+    reason: 'Correct the sample follow-up schedule',
+  }
+  await send('noticedate', { ...change, updatedAt: viewerBond.updatedAt }, 403, viewer)
+  await profileApi(request, 'leo').submit('noticedate', change, 403)
+  await profileApi(request, 'nora').submit('noticedate', change, 403)
+  await sam.submit('noticedate', { ...change, id: outside.id, updatedAt: outside.updatedAt }, 403)
+  for (const bad of [
+    { date: '2034-02-29' },
+    { date: local.specialNotice },
+    { reason: '' },
+    { reason: '   ' },
+    { reason: 'First line\nSecond line' },
+  ])
+    await sam.submit('noticedate', { ...change, ...bad }, 400)
+
+  // A user with edit and billing access still needs the bond report grant.
+  const role = admin.roles.find((r) => r.id === 'accounting')
+  const restricted = { ...role, permissions: role.permissions.filter((id) => id !== 'reports.bonds') }
+  await send('adminrole', { version: admin.version, record: restricted })
+  await sam.submit('noticedate', change, 403)
+  await send('adminrole', { version: admin.version + 1, record: role })
+  const id = await sam.submit('noticedate', {
+    ...change,
+    office: outside.office,
+    premium: local.premium + 1,
+    specialNotice: '2034-09-01',
+    underwriter: 'Unrelated change',
+  })
+  assert.equal(id, local.id)
+  await sam.submit('noticedate', { ...change, date: '2034-08-16' }, 409)
+  await send('bond', { ...local, description: 'A stale form must not overwrite the date' }, 409)
+  await start()
+  const saved = (await get(staff)).bonds
+  const updated = saved.find((b) => b.id === id)
+  assert.ok(Date.parse(updated.updatedAt) > Date.parse(local.updatedAt))
+  assert.deepEqual(updated, { ...local, specialNotice: change.date, updatedAt: updated.updatedAt })
+  assert.deepEqual(
+    saved.find((b) => b.id === outside.id),
+    outside,
+  )
+  assert.deepEqual(
+    (await get(viewer)).bonds.find((b) => b.id === id),
+    viewerBond,
+  )
+
+  const history = await get(staff, '/api/audit?bondId=' + id)
+  const writes = history.filter((e) => e.action === 'Updated special notice date')
+  assert.equal(writes.length, 1)
+  const [event] = writes
+  assert.equal(event.actorId, staff.user.id)
+  assert.match(event.actor, /Preview Sam Rivera \(sam\)/)
+  assert.equal(event.source, 'server')
+  assert.equal(event.entity, 'bond')
+  assert.equal(event.entityId, id)
+  assert.equal(event.target, local.number + ' · ' + change.reason)
+  assert.deepEqual(event.changes, {
+    specialNotice: [local.specialNotice, change.date],
+    updatedAt: [local.updatedAt, updated.updatedAt],
+  })
+  assert.ok(history.some((e) => e.action === 'Rejected noticedate' && /changed since/.test(e.target)))
+  const otherHistory = await get(staff, '/api/audit?bondId=' + outside.id)
+  assert.ok(otherHistory.some((e) => e.action === 'Rejected noticedate' && /outside/.test(e.target)))
+})
+
 test('narrow write grants enforce reassignment, contact, date, cash and batch restrictions', async (t) => {
   const { start, get, send, request } = fixture(t)
   await start()

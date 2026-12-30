@@ -778,6 +778,11 @@ const accountingEvents = ['entry', 'invoice', 'receiptInfo', 'receiptBatch', 'bu
 function matchesAuditCategory(event: Event, category: string) {
   if (!category) return true
   if (category === 'access') return adminEvents.includes(event.entity)
+  if (category === 'reporting')
+    return (
+      /\breports?\b|special notice date|surety checks?/i.test(event.action) ||
+      (event.action === 'Print requested' && event.target.startsWith('Report · '))
+    )
   if (category === 'accounting') return accountingEvents.includes(event.entity)
   if (category === 'uploads')
     return event.entity === 'bulkArchive' || (event.source === 'server' && event.action === 'Posted Bulk CR')
@@ -954,6 +959,7 @@ function AuditEvents({ openBond, log, data, accessHistory }: AuditContext) {
               {can(data, 'billing.read') && (
                 <>
                   <option value="accounting">Accounting</option>
+                  <option value="reporting">Reports and related updates</option>
                   <option value="entry">Ledger entries</option>
                   <option value="receiptInfo">Receipt corrections and reversals</option>
                   {can(data, 'billing.bulk') && (!data.access || data.access.allOffices) && (

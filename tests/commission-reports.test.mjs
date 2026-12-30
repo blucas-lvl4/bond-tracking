@@ -3,9 +3,13 @@ import { test } from 'node:test'
 import {
   buildCommissionReport,
   commissionCsv,
+  commissionSummaryCsv,
   commissionDefaults,
   commissionNames,
+  reportDefaults,
   reportNames as names,
+  salesGroups,
+  suretyFormats,
 } from '../src/commissionMath.ts'
 
 const day = '2026-04-15'
@@ -67,6 +71,14 @@ test('all five reports require the demo and exclude imports, drafts and unissued
     const result = report(name)
     assert.equal(result.rows.length, name === names.agent ? 3 : name === names.payments ? 4 : 2)
     assert.ok(result.rows.every((r) => r.id !== 'import'))
+    const summary = commissionSummaryCsv(result)
+    assert.equal(summary.length, result.groups.size + 2)
+    assert.ok(summary.every((row) => row.length === result.summaryColumns.length))
+    assert.equal(summary.at(-1).at(-1), result.totals.estimate / 100)
+    assert.equal(
+      summary.slice(1, -1).reduce((n, row) => n + Math.round(row.at(-1) * 100), 0),
+      result.totals.estimate,
+    )
     const csv = commissionCsv(result)
     assert.match(csv[0].at(-1), /Sample/)
     assert.equal(csv.length, result.rows.length + 1)
@@ -254,7 +266,7 @@ test('issue and renewal events preserve original amounts, independent date filte
   )
   assert.deepEqual(
     csv.slice(1).map((row) => row.at(-1)),
-    ['3.00', '1.80', '6.00'],
+    [3, 1.8, 6],
   )
 })
 
@@ -277,4 +289,232 @@ test('older renewed bonds use a unique issue invoice or omit an unverifiable ori
   const ambiguous = calculate([original, { ...original, amount: 181 }])
   assert.equal(ambiguous.totals.count, 1)
   assert.match(ambiguous.note, /omits 1 issue/)
+})
+
+test('reports open with county grouping or bank deposit dates and retain independent filter state', () => {
+  const sales = reportDefaults(names.sales)
+  assert.equal(sales.groupBy, 'County')
+  sales.groupBy = 'Office'
+  assert.equal(reportDefaults(names.sales).groupBy, 'County')
+  for (const name of [names.agent, names.payments]) {
+    const defaults = reportDefaults(name)
+    assert.equal(defaults.basis, 'Bank Deposit Date')
+    assert.equal(defaults.format, 'Standard')
+    assert.equal(report(name, defaults, day, day).rows.length, 0)
+    assert.ok(report(name, { ...defaults, basis: 'Post Date' }, day, day).rows.length)
+    assert.ok(!report(name, { ...defaults, category: 'Commercial' }).rows.length)
+  }
+  for (const name of [names.writer, names.assigned]) {
+    const defaults = reportDefaults(name)
+    const results = report(name, defaults)
+    assert.equal(results.grouping, 'Underwriter')
+    assert.deepEqual(results.choices.map((c) => c.field).sort(), [
+      'category',
+      'surety',
+      'type',
+      'underwriter',
+    ])
+    for (const { field } of results.choices)
+      assert.equal(report(name, { ...defaults, [field]: 'Excluded' }).rows.length, 0)
+  }
+})
+
+test('sales regroup without changing the original issued premium after renewals', () => {
+  const records = {
+    ...books,
+    bonds: [
+      { ...first, office: 'North', premium: 220 },
+      { ...second, office: 'South', type: 'Probate' },
+    ],
+    renewals: [{ id: 'r', bondId: first.id, date: next, previousPremium: 120, premium: 220 }],
+  }
+  const expected = {
+    County: ['Example'],
+    'Bond type': ['Appeal', 'Probate'],
+    Office: ['North', 'South'],
+    Agent: ['A'],
+  }
+  assert.deepEqual(salesGroups, Object.keys(expected))
+  for (const groupBy of salesGroups) {
+    const result = buildCommissionReport(
+      names.sales,
+      records,
+      day,
+      next,
+      {
+        ...reportDefaults(names.sales),
+        groupBy,
+      },
+      sample,
+    )
+    assert.deepEqual([...result.groups.keys()], expected[groupBy])
+    assert.equal(result.totals.base, 22005)
+    assert.equal(result.totals.estimate, 2201)
+    assert.ok(result.scope.includes('Grouped by ' + groupBy.toLowerCase()))
+    assert.deepEqual(result.eligibleIds, [])
+    assert.ok(commissionCsv(result)[0].includes('Office'))
+  }
+})
+
+test('surety address output adds only the linked principal name and mailing address', () => {
+  const records = {
+    ...books,
+    parties: new Map([
+      [
+        'principal',
+        {
+          company: 'Sample Principal',
+          email: 'demo@example.com',
+          address: '123 Example Ave',
+          city: 'Sacramento',
+          state: 'CA',
+          zip: '95000',
+        },
+      ],
+    ]),
+    posted: [
+      { ...bill, bond: { ...first, principal: 'principal' }, entries: [{ ...receipt, id: 'p1' }] },
+      { ...bill, bond: second, entries: [{ ...receipt, id: 'p2' }] },
+    ],
+  }
+  assert.deepEqual(suretyFormats, ['Standard', 'Principal Address', 'Adjustments', 'By underwriter'])
+  for (const format of ['Standard', 'Principal Address', 'By underwriter']) {
+    const results = buildCommissionReport(
+      names.payments,
+      records,
+      '',
+      '',
+      {
+        ...reportDefaults(names.payments),
+        format,
+      },
+      sample,
+    )
+    assert.equal(results.totals.base, 5000)
+    assert.deepEqual(results.eligibleIds, ['p1', 'p2'])
+    const rows = commissionCsv(results)
+    assert.ok(rows.every((row) => row.length === results.columns.length))
+    assert.ok(!rows.flat().includes('demo@example.com'))
+    if (format === 'Principal Address') {
+      const index = rows[0].indexOf('Principal')
+      assert.deepEqual(rows[1].slice(index, index + 2), [
+        'Sample Principal',
+        '123 Example Ave, Sacramento, CA 95000',
+      ])
+      assert.deepEqual(rows[2].slice(index, index + 2), ['—', '—'])
+    } else assert.ok(!rows.flat().includes('Sample Principal'))
+  }
+})
+
+test('surety check candidates follow filters and exclude duplicates, checks, reversals and adjustments', () => {
+  const entries = [
+    { ...receipt, id: 'eligible' },
+    { ...receipt, id: 'eligible' },
+    { ...receipt, id: 'original', reversedBy: 'reverse' },
+    { ...receipt, id: 'reverse', amount: -receipt.amount, reversalOf: 'original' },
+    { ...receipt, id: 'missing-deposit', depositDate: '' },
+    { ...receipt, id: 'paid', suretyDate: day, suretyCheck: '200' },
+    { ...receipt, id: 'number', suretyCheck: '201' },
+    { ...receipt, id: 'date', suretyDate: day },
+    { ...receipt, id: 'negative', amount: -10 },
+    { ...receipt, id: 'zero', amount: 0 },
+    { ...receipt, id: 'adjustment', kind: 'Adjustment' },
+  ]
+  const records = {
+    ...books,
+    posted: [
+      { ...bill, entries },
+      { ...bill, bond: second, entries: [{ ...receipt, id: 'other' }] },
+      { ...bill, bond: { ...first, surety: '' }, entries: [{ ...receipt, id: 'unnamed' }] },
+      { ...bill, bond: legacy, entries: [{ ...receipt, id: 'imported' }] },
+      { ...bill, invoice: { ...bill.invoice, status: 'Draft' }, entries: [{ ...receipt, id: 'draft' }] },
+    ],
+  }
+  function calculate(filters = {}, name = names.payments) {
+    return buildCommissionReport(
+      name,
+      records,
+      day,
+      next,
+      { ...reportDefaults(name), underwriter: 'Jo', ...filters },
+      sample,
+    )
+  }
+  assert.deepEqual(calculate().eligibleIds, ['eligible'])
+  assert.deepEqual(calculate({ basis: 'Post Date' }).eligibleIds, ['eligible', 'missing-deposit'])
+  assert.deepEqual(calculate({ underwriter: 'Zoe' }).eligibleIds, ['other'])
+  assert.deepEqual(calculate({ status: 'Unpaid' }).eligibleIds, ['eligible'])
+  for (const status of ['Paid', 'Incomplete']) assert.deepEqual(calculate({ status }).eligibleIds, [])
+  assert.deepEqual(calculate({ format: 'Adjustments' }).eligibleIds, [])
+  assert.deepEqual(calculate({}, names.agent).eligibleIds, [])
+})
+
+test('receipts and reversals net once at half-cent boundaries and export signed amounts', () => {
+  const original = { ...receipt, id: 'entry', amount: 10.05, depositDate: day, reversedBy: 'reversal' }
+  const reverse = { ...receipt, id: 'reversal', amount: -10.05, date: next, reversalOf: 'entry' }
+  const records = { ...books, posted: [{ ...bill, entries: [original, reverse, reverse] }] }
+  for (const name of [names.agent, names.payments]) {
+    const all = buildCommissionReport(name, records, day, next, reportDefaults(name), sample)
+    assert.equal(all.totals.base, 0)
+    assert.equal(all.totals.estimate, 0)
+    assert.equal(all.totals.count, 2)
+    assert.deepEqual(all.eligibleIds, [])
+    const reversal = buildCommissionReport(name, records, next, next, reportDefaults(name), sample)
+    assert.ok(reversal.rows[0].cells.includes('Receipt reversal'))
+    assert.equal(commissionCsv(reversal)[1].at(-3), -10.05)
+    assert.equal(commissionCsv(reversal)[1].at(-1), name === names.agent ? -1.01 : -7.04)
+  }
+})
+
+test('the adjustments format uses signed posted ledger adjustments and excludes receipts and refunds', () => {
+  const credit = {
+    ...receipt,
+    kind: 'Adjustment',
+    id: 'a',
+    amount: -12.05,
+    ledgerCode: '17',
+    reference: 'Rate correction',
+  }
+  const debit = { ...credit, id: 'b', date: next, amount: 5, reference: 'Fee' }
+  const records = {
+    ...books,
+    posted: [
+      {
+        ...bill,
+        entries: [
+          credit,
+          credit,
+          debit,
+          receipt,
+          { ...credit, id: 'refund', refund: true },
+          { ...debit, id: 'return', kind: 'Return premium' },
+        ],
+      },
+    ],
+  }
+  const calculate = (to, filters = {}) =>
+    buildCommissionReport(
+      names.payments,
+      records,
+      day,
+      to,
+      {
+        ...reportDefaults(names.payments),
+        format: 'Adjustments',
+        status: 'Paid',
+        ...filters,
+      },
+      sample,
+    )
+  const result = calculate(day)
+  assert.equal(result.adjustments, true)
+  assert.match(result.scope, /Post Date/)
+  assert.doesNotMatch(result.scope, /Paid/)
+  assert.equal(result.totals.count, 1)
+  assert.deepEqual(result.eligibleIds, [])
+  assert.deepEqual(result.summaryColumns, ['Surety', 'Entries', 'Adjustments', 'Sample share'])
+  assert.deepEqual(commissionCsv(result)[1].slice(-5), ['17', 'Rate correction', -12.05, '70%', -8.44])
+  assert.equal(calculate(next).totals.estimate, -494)
+  assert.equal(calculate(next, { underwriter: 'Zoe' }).rows.length, 0)
+  assert.equal(calculate(next, { surety: 'Other' }).rows.length, 0)
 })

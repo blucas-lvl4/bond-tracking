@@ -6,6 +6,7 @@ const partyFields = ['principal', 'obligee', 'attorney', 'paralegal', 'subagent'
 const rights = new Map(
   Object.entries({
     bond: 'bonds.edit',
+    noticedate: 'bonds.edit',
     issue: 'bonds.issue',
     renew: 'bonds.renew',
     party: 'parties.edit',
@@ -345,6 +346,11 @@ export function grantAction(store, user, action, input) {
       }
       break
     }
+    case 'noticedate':
+      requireGrant(a, 'billing.read')
+      requireGrant(a, 'reports.bonds')
+      bond(input.id)
+      break
     case 'issue':
     case 'renew':
       bond(input.id)

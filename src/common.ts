@@ -1,3 +1,4 @@
+import { encodeCsv } from './csv'
 import catalog from './permissions.json'
 import { offices, type Bond, type Data } from './types'
 import options from './demo-options.json'
@@ -114,20 +115,7 @@ export function indexData(data: Data) {
 export type Index = ReturnType<typeof indexData>
 export type Segment = { label: string; test: (b: Bond) => boolean }
 export function downloadCSV(name: string, rows: unknown[][]) {
-  const csv = rows
-    .map((row) =>
-      row
-        .map(
-          (v) =>
-            '"' +
-            String(v ?? '')
-              .replace(/^(\s*[=+@-])/, "'$1")
-              .replaceAll('"', '""') +
-            '"',
-        )
-        .join(','),
-    )
-    .join('\r\n')
+  const csv = encodeCsv(rows)
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }))
   a.download = name + '.csv'

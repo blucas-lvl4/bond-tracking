@@ -1,5 +1,6 @@
 import type { Bond, CommissionRule, Party, Data, Invoice, Entry } from './types'
 import { estimateCommission, flatCommission } from './profileTypes.ts'
+import { entryLabel } from './ledgerLabels.ts'
 
 const calendar = new Intl.DateTimeFormat('en-US', {
   month: 'short',
@@ -28,6 +29,7 @@ export const commissionDefaults = {
   county: '',
   category: '',
   underwriter: '',
+  groupBy: '',
   byCounty: false,
   employeeRates: false,
   rate: '10',
@@ -36,6 +38,16 @@ export const commissionDefaults = {
   status: '',
 }
 export type Filters = typeof commissionDefaults
+export const salesGroups = ['County', 'Bond type', 'Office', 'Agent'] as const
+export const suretyFormats = ['Standard', 'Principal Address', 'Adjustments', 'By underwriter'] as const
+
+export function reportDefaults(name: string): Filters {
+  return {
+    ...commissionDefaults,
+    groupBy: name === sales ? 'County' : '',
+    basis: name === agent || name === payments ? 'Bank Deposit Date' : 'Post Date',
+  }
+}
 type Books = {
   bonds: Bond[]
   renewals?: Data['renewals']
@@ -60,7 +72,7 @@ function filtersFor(name: Name): Field[] {
 }
 
 // Illustrative labels for the seeded fictional courts. No county field exists on a bond.
-const counties = new Map([
+export const counties = new Map([
   ['Los Angeles Superior Court', 'Los Angeles'],
   ['San Diego Superior Court', 'San Diego'],
   ['Inland Empire Superior Court', 'Riverside'],
@@ -117,7 +129,7 @@ function employeeIndex(rules: CommissionRule[]) {
 
 // Renewing overwrites the current bond premium. Recover the issue amount once,
 // even when this report's date range excludes the bond's first renewal.
-function renewalHistory(renewals: Data['renewals'], invoices: Invoice[]) {
+export function renewalHistory(renewals: Data['renewals'], invoices: Invoice[]) {
   const byBond = new Map<string, Data['renewals']>()
   const seen = new Set<string>()
   for (const row of renewals) {
@@ -157,6 +169,7 @@ const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: '
 export const usd = (value: number) => currency.format(value / 100)
 type Line = {
   id: string
+  entryId?: string
   group: string
   when: string
   cells: string[]
@@ -168,6 +181,11 @@ type Line = {
 
 const newTotals = () => ({ count: 0, base: 0, estimate: 0, Paid: 0, Unpaid: 0, Incomplete: 0 })
 export type Totals = ReturnType<typeof newTotals>
+
+function principalDetails(p?: Party) {
+  const locality = [p?.city, [p?.state, p?.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')
+  return [p?.name || p?.company || '—', [p?.address, locality].filter(Boolean).join(', ') || '—']
+}
 
 export function buildCommissionReport(
   name: Name,
@@ -181,8 +199,15 @@ export function buildCommissionReport(
   if (!data.demo || data.staging) throw new Error('Commission reports require the sample workspace.')
   const cash = name === agent || name === payments
   const surety = name === payments
+  const adjustments = surety && f.format === 'Adjustments'
   const employees = !cash && f.employeeRates ? employeeIndex(data.commissionRules ?? []) : undefined
-  const basis = cash ? f.basis : employees ? 'Issue or renewal date' : 'Issue date'
+  const basis = adjustments
+    ? 'Post Date'
+    : cash
+      ? f.basis
+      : employees
+        ? 'Issue or renewal date'
+        : 'Issue date'
   const deposit = cash && basis === 'Bank Deposit Date'
   const rate = Number(f.rate)
   const error =
@@ -211,14 +236,17 @@ export function buildCommissionReport(
         [
           f[field],
           ...bonds.map((b) => fieldValue(b, field)),
-          ...(surety && field === 'surety'
-            ? books.posted.flatMap((i) => i.entries.map((e) => e.checkPayee || ''))
+          ...(surety && !adjustments && field === 'surety'
+            ? books.posted
+                .filter((i) => !i.bond.legacy && i.invoice.status === 'Posted')
+                .flatMap((i) => i.entries.map((e) => e.checkPayee || ''))
             : []),
         ].filter(Boolean),
       ),
     ].sort(),
   }))
   const lines: Line[] = []
+  const eligibleIds: string[] = []
   const inRange = (when: string) => !!when && (!from || when >= from) && (!to || when <= to)
   function add(
     b: Bond,
@@ -227,10 +255,12 @@ export function buildCommissionReport(
     detail: string[],
     { base, rate, estimate }: ReturnType<typeof flatCommission>,
     status?: Line['status'],
+    entryId?: string,
   ) {
     if (error || !inRange(when)) return
     lines.push({
       id: b.id,
+      entryId,
       group: group || 'Unassigned',
       when,
       cells: [b.number || 'Case ' + b.caseNumber, ...detail, usd(base), rate + '%', usd(estimate)],
@@ -246,62 +276,111 @@ export function buildCommissionReport(
   let method: string
   if (cash) {
     const byWriter = surety && f.format === 'By underwriter'
+    const address = surety && f.format === 'Principal Address'
     grouping = surety ? (byWriter ? 'Underwriter' : 'Surety') : 'Subagent'
-    detail = surety
-      ? [
-          'Surety',
-          ...(byWriter ? ['Underwriter'] : []),
-          'Invoice',
-          deposit ? 'Deposited' : 'Posted',
-          'Status',
-          'Check #',
-          'Check date',
-        ]
-      : ['Subagent', 'Underwriter', 'Invoice', 'Posted', 'Deposited']
-    method = surety
-      ? 'Each bond’s surety share applies to posted receipts. Paid requires both a check number and a check date.'
-      : 'The sample rate applies to receipts on posted invoices with a linked subagent.'
+    detail = adjustments
+      ? ['Surety', 'Invoice', 'Posted', 'Ledger code', 'Reason']
+      : surety
+        ? [
+            'Surety',
+            ...(byWriter ? ['Underwriter'] : []),
+            ...(address ? ['Principal', 'Principal address'] : []),
+            'Invoice',
+            deposit ? 'Deposited' : 'Posted',
+            'Entry',
+            'Status',
+            'Check #',
+            'Check date',
+          ]
+        : ['Subagent', 'Underwriter', 'Invoice', 'Posted', 'Deposited', 'Entry']
+    method = adjustments
+      ? 'Signed ledger adjustments use the posting date and the current surety share. Refund checks and return premiums are excluded. Adjustments cannot be assigned to checks.'
+      : surety
+        ? 'Each bond’s surety share applies to posted receipts. Paid requires both a check number and a check date.'
+        : 'The sample rate applies to receipts on posted invoices with a linked subagent.'
+    if (!adjustments) method += ' Reversals reduce the total on their own dates.'
     if (deposit) method += ' Receipts without a bank deposit date are excluded.'
+    const seen = new Set<string>()
     for (const { invoice, bond: b, entries } of books.posted) {
       if (invoice.status !== 'Posted' || b.legacy) continue
       for (const entry of entries) {
-        if (entry.kind !== 'Receipt') continue
+        if (entry.kind !== (adjustments ? 'Adjustment' : 'Receipt')) continue
+        if (entry.id && seen.has(entry.id)) continue
+        if (entry.id) seen.add(entry.id)
+        if (adjustments) {
+          if (entry.refund || !matches(b)) continue
+          add(
+            b,
+            b.surety,
+            entry.date,
+            [
+              b.surety || 'Unassigned',
+              invoice.number,
+              date(entry.date),
+              entry.ledgerCode || '—',
+              entry.reference || '—',
+            ],
+            flatCommission(entry.amount, b.suretyPercent),
+            undefined,
+            entry.id,
+          )
+          continue
+        }
         const linked = surety && entry.checkPayee ? { ...b, surety: entry.checkPayee } : b
         if (!matches(linked)) continue
         const payee = surety ? linked.surety : books.parties.get(b.subagent)?.name
         if (!surety && !payee) continue
         const when = deposit ? entry.depositDate : entry.date
+        if (!inRange(when)) continue
         const check = entry.suretyCheck?.trim()
         const paid = entry.suretyDate
         const status = check && paid ? 'Paid' : check || paid ? 'Incomplete' : 'Unpaid'
         if (surety && f.status && f.status !== status) continue
+        const kind = entryLabel(entry)
+        if (
+          surety &&
+          payee?.trim() &&
+          entry.id &&
+          !entry.suretyCheck &&
+          !paid &&
+          entry.amount > 0 &&
+          !entry.reversalOf &&
+          !entry.reversedBy
+        )
+          eligibleIds.push(entry.id)
         const extra = surety
-          ? [date(when), status, check || '—', date(paid || '')]
-          : [date(entry.date), date(entry.depositDate)]
+          ? [date(when), kind, status, check || '—', date(paid || '')]
+          : [date(entry.date), date(entry.depositDate), kind]
         const writer = byWriter || !surety ? [b.underwriter || 'Unassigned'] : []
         add(
           b,
           byWriter ? b.underwriter : payee || '',
           when,
-          [payee || 'Unassigned', ...writer, invoice.number, ...extra],
+          [
+            payee || 'Unassigned',
+            ...writer,
+            ...(address ? principalDetails(books.parties.get(b.principal)) : []),
+            invoice.number,
+            ...extra,
+          ],
           flatCommission(entry.amount, surety ? (entry.checkPercent ?? b.suretyPercent) : rate),
           surety ? status : undefined,
+          entry.id,
         )
       }
     }
   } else {
-    grouping = name === sales ? (f.byCounty ? 'County' : 'Agent') : 'Underwriter'
+    const groupBy = f.groupBy || (f.byCounty ? 'County' : 'Agent')
+    grouping = name === sales ? groupBy : 'Underwriter'
     detail =
       name === sales
-        ? ['Issued', 'Agent', 'County', 'Court', 'Type']
+        ? ['Issued', 'Agent', 'County', 'Court', 'Type', 'Office']
         : ['Issued', owners ? 'Assigned underwriter' : 'Underwriter', 'Court', 'Type', 'Surety']
-    method = 'The sample rate applies once to each issued bond’s premium.'
-    const history =
-      employees &&
-      renewalHistory(
-        books.renewals ?? data.renewals ?? [],
-        books.bills?.map((r) => r.invoice) ?? data.invoices ?? books.posted.map((r) => r.invoice),
-      )
+    method = 'The sample rate applies once to the original issue premium for each bond.'
+    const history = renewalHistory(
+      books.renewals ?? data.renewals ?? [],
+      books.bills?.map((r) => r.invoice) ?? data.invoices ?? books.posted.map((r) => r.invoice),
+    )
     if (employees) {
       detail = ['Date', 'Event', ...detail.slice(1), 'Rate source']
       method =
@@ -318,13 +397,25 @@ export function buildCommissionReport(
     for (const b of bonds) {
       const underwriter = writerFor(b)
       if (!b.issued || b.status === 'Unissued' || (owners && !underwriter) || !matches(b)) continue
-      const group = name === sales ? (f.byCounty ? county(b) : b.agent) : underwriter
+      const group =
+        name !== sales
+          ? underwriter
+          : groupBy === 'County'
+            ? county(b)
+            : groupBy === 'Office'
+              ? b.office
+              : groupBy === 'Bond type'
+                ? b.type
+                : b.agent
       const fields =
         name === sales
-          ? [b.agent || 'Unassigned', county(b), b.court, b.type]
+          ? [b.agent || 'Unassigned', county(b), b.court, b.type, b.office || 'Unassigned']
           : [underwriter || 'Unassigned', b.court, b.type, b.surety]
-      if (!employees || !history) {
-        add(b, group, b.issued, [date(b.issued), ...fields], flatCommission(b.premium, rate))
+      const { original, rows } = history(b)
+      if (original == null && inRange(b.issued)) omitted++
+      if (!employees) {
+        if (original != null)
+          add(b, group, b.issued, [date(b.issued), ...fields], flatCommission(original, rate))
         continue
       }
       const rule = employees.find(name === sales ? b.agent : underwriter)
@@ -348,9 +439,7 @@ export function buildCommissionReport(
           result ?? flatCommission(premium, rate),
         )
       }
-      const { original, rows } = history(b)
       if (original != null) addEvent(b.issued, original, false)
-      else if (inRange(b.issued)) omitted++
       for (const renewal of rows) addEvent(renewal.date, renewal.premium, true)
     }
     if (omitted)
@@ -376,16 +465,18 @@ export function buildCommissionReport(
     }
     groups.set(line.group, subtotal)
   }
-  const amount = surety ? 'Sample payment' : 'Sample commission'
-  const base = cash ? 'Receipts' : employees ? 'Base' : 'Premium'
+  const amount = adjustments ? 'Sample share' : surety ? 'Sample payment' : 'Sample commission'
+  const base = adjustments ? 'Adjustments' : cash ? 'Receipts' : employees ? 'Base' : 'Premium'
   const scope = [
     'Sample',
     basis,
     ...filters.filter((k) => f[k]).map((k) => fields[k][0] + ' ' + f[k]),
     'Grouped by ' + grouping.toLowerCase(),
-    surety
-      ? f.format + ' · ' + (f.status || 'All statuses')
-      : error || (employees ? 'Employee rates · ' + rate + '% fallback' : rate + '% rate'),
+    adjustments
+      ? 'Adjustments'
+      : surety
+        ? f.format + ' · ' + (f.status || 'All statuses')
+        : error || (employees ? 'Employee rates · ' + rate + '% fallback' : rate + '% rate'),
   ].join(' · ')
   return {
     scope,
@@ -395,15 +486,23 @@ export function buildCommissionReport(
     totals: total,
     choices,
     surety,
+    adjustments,
+    eligibleIds,
     columns: ['Bond', ...detail, base, surety ? 'Share' : 'Rate', amount],
     rows: lines,
     note: 'Illustrative only. ' + method + ' This report posts no payments.',
-    total: usd(total.estimate) + (surety ? ' estimated payments' : ' estimated commissions'),
+    total:
+      usd(total.estimate) +
+      (adjustments
+        ? ' estimated adjustment share'
+        : surety
+          ? ' estimated payments'
+          : ' estimated commissions'),
     summaryColumns: [
       grouping,
       cash ? 'Entries' : employees ? 'Transactions' : 'Bonds',
       base,
-      ...(surety ? ['Paid', 'Unpaid', 'Incomplete'] : []),
+      ...(surety && !adjustments ? ['Paid', 'Unpaid', 'Incomplete'] : []),
       amount,
     ],
   }
@@ -415,9 +514,26 @@ export function commissionCsv(report: Report) {
     report.columns,
     ...report.rows.map((row) => [
       ...row.cells.slice(0, -3),
-      (row.base / 100).toFixed(2),
+      row.base / 100,
       row.rate + '%',
-      (row.estimate / 100).toFixed(2),
+      row.estimate / 100,
     ]),
+  ]
+}
+
+export function commissionSummaryCsv(report: Report) {
+  const values = (label: string, totals: Totals) => [
+    label,
+    totals.count,
+    totals.base / 100,
+    ...(report.surety && !report.adjustments
+      ? [totals.Paid / 100, totals.Unpaid / 100, totals.Incomplete / 100]
+      : []),
+    totals.estimate / 100,
+  ]
+  return [
+    report.summaryColumns,
+    ...[...report.groups].map(([label, row]) => values(label, row)),
+    values('Grand total', report.totals),
   ]
 }

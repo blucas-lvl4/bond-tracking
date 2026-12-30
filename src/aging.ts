@@ -1,7 +1,7 @@
 import type { Bill } from './Finance'
-import type { Party } from './types'
+import type { Bond, Party } from './types'
 
-export const agingViews = ['Invoice detail', 'Law firm', 'Principal'] as const
+export const agingViews = ['Invoice detail', 'Law firm', 'Principal', 'Bond number'] as const
 export type AgingView = (typeof agingViews)[number]
 export const ageLabels = ['Current', '1–30 days', '31–60 days', '61–90 days', '91–119 days', '120+ days']
 const upperBounds = [0, 30, 60, 90, 119, Infinity]
@@ -26,24 +26,20 @@ export function agingAt(bills: Bill[], asOf: string): Bill[] {
   return result
 }
 
-function emptyGroup(name: string) {
-  return { name, count: 0, buckets: ageLabels.map(() => 0), balance: 0 }
+function emptyGroup(name: string, id?: string) {
+  return { name, ...(id && { id }), count: 0, buckets: ageLabels.map(() => 0), balance: 0 }
 }
 
-export function agingSummary(
-  bills: Bill[],
-  parties: Map<string, Party>,
-  view: Exclude<AgingView, 'Invoice detail'>,
-) {
-  const groups = new Map<string, ReturnType<typeof emptyGroup>>()
-  const total = emptyGroup('Grand total')
+export function agingGrouper(parties: Map<string, Party>, view: Exclude<AgingView, 'Invoice detail'>) {
   const firms = new Map<string, Party | undefined>()
   for (const party of parties.values()) {
     if (party.role !== 'Law firm') continue
     const name = party.name.trim().toLowerCase()
     firms.set(name, firms.has(name) ? undefined : party)
   }
-  for (const { bond, daysLate, balance, principal } of bills) {
+  return (bond: Bond, principal = parties.get(bond.principal)) => {
+    if (view === 'Bond number')
+      return { key: 'bond:' + bond.id, name: bond.number || 'Case ' + bond.caseNumber, id: bond.id }
     const attorney = parties.get(bond.attorney)
     const company = attorney?.company?.trim() || ''
     const firm = parties.get(attorney?.firmId || '') ?? firms.get(company.toLowerCase())
@@ -56,7 +52,21 @@ export function agingSummary(
     const name = byFirm
       ? firm?.name || company
       : (view === 'Law firm' ? 'Principal · ' : '') + (principal?.name || 'Unassigned')
-    const group = groups.get(key) ?? emptyGroup(name)
+    return { key, name }
+  }
+}
+
+export function agingSummary(
+  bills: Bill[],
+  parties: Map<string, Party>,
+  view: Exclude<AgingView, 'Invoice detail'>,
+) {
+  const groups = new Map<string, ReturnType<typeof emptyGroup>>()
+  const total = emptyGroup('Grand total')
+  const groupBy = agingGrouper(parties, view)
+  for (const { bond, daysLate, balance, principal } of bills) {
+    const { key, name, id } = groupBy(bond, principal)
+    const group = groups.get(key) ?? emptyGroup(name, id)
     groups.set(key, group)
     const bucket = ageIndex(daysLate)
     for (const line of [group, total]) {

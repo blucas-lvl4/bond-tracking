@@ -53,12 +53,14 @@ import {
 } from './common'
 import { Dashboard } from './Dashboard'
 import { AuditLog, Dialog, Directory, Maintenance, useLogFilter, type DirectoryResults } from './Directory'
-import { Finance, Reports, availableReports } from './Finance'
+import { Finance } from './Finance'
+import { availableReports } from './reportCatalog'
 import { BondPanel, Parties } from './Records'
 import { SampleMigration } from './SampleMigration'
 import { Phone } from './Phone'
 
 const Imports = lazy(async () => ({ default: (await import('./Imports')).Imports }))
+const Reports = lazy(async () => ({ default: (await import('./Reports')).Reports }))
 const Administration = lazy(async () => ({ default: (await import('./Administration')).Administration }))
 const nav = {
   Workspace: { Overview: LayoutDashboard, Bonds: FileBadge, Renewals: CalendarClock, 'Bond parties': Users },
@@ -95,7 +97,7 @@ function canVisit(data: Data | undefined, page: Page) {
     case 'Audit log':
       return can(data, 'audit.read')
     case 'Reports':
-      return availableReports(data).length > 0
+      return availableReports(!!data.demo && !data.staging, (permission) => can(data, permission)).length > 0
     case 'Invoices':
     case 'Accounting':
       return can(data, 'billing.read')
@@ -678,7 +680,11 @@ function App() {
           {(page === 'Invoices' || page === 'Accounting') && (
             <Finance key={page} {...ctx} page={page} bondId={invoiceId} clearBond={() => selectBilling('')} />
           )}
-          {page === 'Reports' && <Reports {...ctx} />}
+          {page === 'Reports' && (
+            <Suspense fallback={<p>Loading reports…</p>}>
+              <Reports {...ctx} />
+            </Suspense>
+          )}
           {page === 'Audit log' && <AuditLog {...ctx} accessHistory={!!history.state?.accessHistory} />}
           {page === 'Maintenance' && <Maintenance {...ctx} />}
           {data.demo && (

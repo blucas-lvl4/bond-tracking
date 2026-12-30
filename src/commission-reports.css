@@ -1,13 +1,4 @@
-.finance .commission-filters {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
-  gap: 14px 12px;
-}
-.commission-filters label.field:first-child {
-  grid-column: span 3;
-  min-width: 0;
-}
-.commission-filters .commission-check {
+.commission-check {
   display: flex;
   align-items: center;
   min-height: 39px;
@@ -66,19 +57,8 @@
   padding: 11px 13px;
 }
 @container finance (max-width: 730px) {
-  .finance .commission-filters {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .commission-filters label.field:first-child {
-    grid-column: 1/-1;
-  }
   .commission-breakdown summary span {
     display: block;
-  }
-}
-@container finance (max-width: 350px) {
-  .finance .commission-filters {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media print {
@@ -86,4 +66,8 @@
     font-size: 8pt;
     padding-inline: 2pt;
   }
+}
+.commission-breakdown > .fin-link {
+  margin: 8px 20px;
+  font-size: 13px;
 }
