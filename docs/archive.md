@@ -66,3 +66,22 @@ docker compose -f compose.staging.yaml run --rm --no-deps -T app node server/arc
 - Exit code 0 means the command succeeded. Code 1 indicates a rejected command. Code 2 means conflicting versions were preserved and the valid rows committed. The `held` count is cumulative. Inspect and reconcile discrepancies in protected staging before promotion, including gaps, missing pages and any change in source totals.
 
 A complete row count alone cannot establish full history, document coverage, balance reconciliation or production readiness. Preserve the original workspace until an independent comparison is complete.
+
+### Compare a QA archive with the pilot
+
+From the repository root, set `ARCHIVE_ID` to the UUID from the local status report. Run the following comparison only for an archive from the same QA environment as the pilot.
+
+```sh
+docker compose -f compose.staging.yaml run --rm --no-deps -T \
+  --volume "$PWD/tools/reconcile-archive.mjs:/opt/bonds/tools/reconcile-archive.mjs:ro" \
+  app node tools/reconcile-archive.mjs "$ARCHIVE_ID"
+```
+
+The tool checks the saved counters, compares source IDs case-insensitively using SQLite NOCASE and records an aggregate audit event. It uses only active QA pilot bonds and the accepted version of each archive snapshot. No customer fields, filenames or source IDs are printed. It never fetches, copies or attaches files.
+
+- `distinctSourceIds` counts the union of the two sets, subtracting `overlap` once. Review any `numberDifferences` on shared IDs.
+- `uniquePdfLinks` counts distinct source ID and PDF path pairs. `distinctPdfPaths` counts distinct full paths. A repeated link on one record differs from a path shared between records.
+- `sharedPdfPaths` counts archive PDF paths associated with more than one source ID across the two sets. `linksNeedingReview` counts the affected archive links. Check these manually before attaching documents.
+- `unsharedPilotLinks` counts matching ID and path pairs with no known conflicting ID. It cannot establish that the PDF bytes were imported. Use staging scan verification for that check.
+
+The comparison preserves path spelling and uses exact strings. Reconcile aliases, capitalization, renamed folders and non-PDF references separately. Missing files or inaccessible history still require source review.

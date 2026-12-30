@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process'
 import { stagingStore } from '../server/staging.mjs'
 import { deposit, review } from '../server/intake.mjs'
 import { acceptReceipts, archiveStatus, initArchive, loadArchive } from '../server/archive.mjs'
+import { reconcileArchive } from '../tools/reconcile-archive.mjs'
 
 for (const k of Object.keys(process.env)) if (k.startsWith('BOND_')) delete process.env[k]
 const label = 'Synthetic archive'
@@ -53,6 +54,59 @@ function fixture(t) {
   }
   return { store, dir, invoke }
 }
+
+test('archive reconciliation separates shared paths, repeat links and true pilot overlap', (t) => {
+  const { store } = fixture(t)
+  const { archiveId } = initArchive(store, label, 4)
+  const actor = { id: 'test', name: 'Synthetic' }
+  const save = (id, legacyId, files) =>
+    store.save(
+      actor,
+      'bond',
+      null,
+      { id, number: id, legacy: { source: 'qa', legacyId, files } },
+      'Imported bond',
+      'Synthetic',
+    )
+  save('0001', 'legacy-1', ['/same.pdf', '/shared.pdf'])
+  save('0003', 'LEGACY-9', ['/other.PDF', '/different/1.pdf'])
+  const first = { ...make(1), files: ['/same.pdf', '/same.pdf', '/shared.pdf', '/note.txt'] }
+  loadArchive(store, archiveId, [
+    first,
+    { ...make(2), files: ['/shared.pdf', '/other.PDF', '/one/1.pdf'] },
+    { ...make(3), files: [], gaps: ['Missing notes'] },
+    { ...first, files: ['/conflict.pdf'] },
+  ])
+  const report = reconcileArchive(store, archiveId)
+  assert.deepEqual(report, {
+    archived: 3,
+    pilot: 2,
+    pilotIds: 2,
+    overlap: 1,
+    numberDifferences: 0,
+    referencesTotal: 7,
+    otherReferences: 1,
+    uniquePdfLinks: 5,
+    distinctPdfPaths: 4,
+    sharedPdfPaths: 2,
+    linksNeedingReview: 3,
+    unsharedPilotLinks: 1,
+    distinctSourceIds: 4,
+    repeatedPdfLinks: 1,
+    heldVersions: 1,
+    recordsWithGaps: 1,
+  })
+  assert.equal(store.db.prepare("SELECT count(*) n FROM active_records WHERE kind='document'").get().n, 0)
+  assert.equal(
+    store.db.prepare("SELECT count(*) n FROM audit WHERE action='Compared archive with pilot'").get().n,
+    1,
+  )
+  assert.throws(() => reconcileArchive(store, 'unknown'), /Unknown archive/)
+  save('0004', 'LEGACY-1', [])
+  assert.throws(() => reconcileArchive(store, archiveId), /pilot IDs/)
+  store.staging = false
+  assert.throws(() => reconcileArchive(store, archiveId), /staging/)
+})
 
 async function queue(store, rows) {
   const req = Readable.from([Buffer.from(new URLSearchParams({ rows: JSON.stringify(rows) }).toString())])
