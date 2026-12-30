@@ -1,0 +1,5 @@
+# One-off QA scan job. Keep the private stdout pipe out of Docker's log store.
+services:
+  app:
+    logging:
+      driver: none

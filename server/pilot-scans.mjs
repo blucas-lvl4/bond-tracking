@@ -46,6 +46,7 @@ function validReference({ bond, ref, name }, numbers) {
 // A basic signature and ending check only. Never open or render the PDF.
 function pdf(bytes) {
   return (
+    Buffer.isBuffer(bytes) &&
     bytes.length <= limit &&
     /^%PDF-(?:1\.[0-7]|2\.0)\s/.test(bytes.subarray(0, 10).toString('latin1')) &&
     /%%EOF\s*$/.test(bytes.subarray(-1024).toString('latin1'))
@@ -98,9 +99,11 @@ async function verify(store, plan, id, original) {
   })
 }
 
-export async function pilotScans(store, batchId, { root, apply = false } = {}) {
+export async function pilotScans(store, batchId, { root, apply = false, readPdf, sample: one = false } = {}) {
   check(store.staging && !store.demo, 'Staging only.')
-  check(typeof batchId === 'string' && batchId && (!apply || root), 'Use --root for an import.')
+  check(readPdf === undefined || (typeof readPdf === 'function' && root === undefined), 'Use one source.')
+  check(!one || (readPdf && !apply), 'A sample is read-only.')
+  check(typeof batchId === 'string' && batchId && (!apply || root || readPdf), 'Use --root for an import.')
   const batch = store.db
     .prepare("SELECT count FROM import_batches WHERE id=? AND source='qa' AND rolledBack=0")
     .get(batchId)
@@ -138,8 +141,13 @@ export async function pilotScans(store, batchId, { root, apply = false } = {}) {
     check(base, 'Choose a readable source directory.')
   }
 
-  const plans = []
-  // Finish the entire preflight before any upload so duplicate content is held on both sides.
+  // Never disclose a reference on the pipe without a prior server-side reconciliation.
+  const confirmed =
+    readPdf &&
+    store.db.prepare(`SELECT 1 FROM audit WHERE source='server'
+    AND actorId='system:pilot-scans' AND action='Confirmed QA scan reference'
+    AND entity='import' AND entityId=? AND bondId=? AND target=?`)
+  const eligible = []
   for (const link of links) {
     const { bond, ref, name } = link
     if (!validReference(link, numbers)) {
@@ -158,26 +166,65 @@ export async function pilotScans(store, batchId, { root, apply = false } = {}) {
       stats.conflicts++
       continue
     }
-    stats.linked++
-    const existing = matches[0]
+    if (readPdf) {
+      check(
+        bond.number === bond.legacy.number &&
+          (!bond.legacy.caseNumber || bond.caseNumber === bond.legacy.caseNumber) &&
+          confirmed.get(batchId, bond.id, ref),
+        'Unconfirmed scan reference.',
+      )
+    }
+    eligible.push({ ...link, existing: matches[0] })
+  }
+  if (readPdf)
+    check(
+      eligible.length > 0 && eligible.length <= 85 && eligible.length === links.length,
+      'Check the QA references.',
+    )
+  if (one) {
+    eligible.length = 1
+    stats.references = 1
+  }
+  stats.linked = eligible.length
+  const read = async ({ bond, ref }) => {
+    if (!readPdf) return base ? source(base, ref) : null
+    const current = store.read('bond', bond.id)
+    check(current.updatedAt === bond.updatedAt && current.legacy?.batchId === batchId, 'Bond changed.')
+    const bytes = await readPdf({ number: bond.number, ref })
+    if (bytes === null) return null
+    check(pdf(bytes), 'Invalid PDF.')
+    return bytes
+  }
+
+  const plans = []
+  // Finish the entire preflight before any upload so duplicate content is held on both sides.
+  for (const link of eligible) {
+    const { existing } = link
     let bytes
-    if (base) {
+    if (base || readPdf) {
+      const auditRead = (action) => {
+        if (readPdf) store.audit(operator, action, link.ref, { ...run, bondId: link.bond.id })
+      }
       try {
-        bytes = await source(base, ref)
+        bytes = await read(link)
         if (!bytes) {
+          auditRead('Rejected QA scan response')
           stats.invalid++
           continue
         }
+        auditRead('Read QA scan from API')
         stats.sourceChecked++
       } catch (error) {
+        auditRead(error.code === 'ENOENT' ? 'QA scan missing' : 'QA scan read failed')
         if (error.code === 'ENOENT') stats.missing++
+        else if (readPdf) throw error
         else stats.failed++
         continue
       }
     }
     if (!bytes && !existing) continue
     const digest = bytes ? hash(bytes) : existing.sha256
-    plans.push({ ...link, existing, digest })
+    plans.push({ ...link, digest })
   }
   const digests = counts(plans.map((p) => p.digest))
   for (const plan of plans) {
@@ -188,6 +235,7 @@ export async function pilotScans(store, batchId, { root, apply = false } = {}) {
       documents.some((d) => d.sha256 === digest && d.id !== existing?.id)
     ) {
       stats.conflicts++
+      if (readPdf) store.audit(operator, 'Held conflicting QA scan', ref, { ...run, bondId: bond.id })
       continue
     }
     if (!existing) {
@@ -195,8 +243,8 @@ export async function pilotScans(store, batchId, { root, apply = false } = {}) {
       if (!apply) continue
     }
     try {
-      const bytes = base ? await source(base, ref) : null
-      check(!base || (bytes && hash(bytes) === digest), 'Source changed.')
+      const bytes = await read(plan)
+      check(!(base || readPdf) || (bytes && hash(bytes) === digest), 'Source changed.')
       const current = store.read('bond', bond.id)
       check(current.updatedAt === bond.updatedAt && current.legacy?.batchId === batchId, 'Bond changed.')
       let id = existing?.id

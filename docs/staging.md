@@ -1,6 +1,6 @@
 # Stage a bond import
 
-Use only authorized, read-only views or copies of source records. Keep exports outside the repository in protected storage. The importer works from supplied rows and never connects to the original application or Dropbox.
+Use only authorized, read-only views or copies of source records. Keep exports outside the repository in protected storage. The bond importer works from supplied rows. A separate optional [QA scan reader](#retrieve-scans-through-the-qa-api) can fetch already reconciled PDFs.
 
 ## Start and pair
 
@@ -82,3 +82,34 @@ docker compose -f compose.staging.yaml -f compose.scan-source.yaml run --rm --no
 The importer requires a unique source ID, bond number, path and filename. The filename stem must match the bond number and any supplied source case must agree. It rejects links, files over 32 MiB, unsafe paths, conflicting attachments and repeated contents across records. It checks the PDF header and end marker. Those checks do not establish the contents of the scan or provide malware screening.
 
 Each copied scan goes through the usual encrypted attachment vault. The job reopens it, verifies authenticated decryption and compares the bytes to the source. The staging audit links the path, document and bond. A successful full run has `verified` equal to `references` and `pending` equal to zero. Repeating a job verifies existing matches. Source changes never overwrite a document. Attaching documents blocks automatic rollback of the parent batch.
+
+## Retrieve scans through the QA API
+
+This optional command is for a reconciled QA pilot of up to 85 references. Every path must already have a server-side **Confirmed QA scan reference** event for the same batch and bond. Importing a spreadsheet alone does not establish that evidence. If reconciliation is incomplete, stop and review the source records.
+
+The host uses GET requests only. For each eligible bond it checks the file list by bond number, requires one exact path, requests a temporary link for that path and reads the PDF from an HTTPS Dropbox content host. It rejects redirects. Only the configured QA API origin receives the bearer credential. The authenticated QA response format still needs a live sample check. An unsupported response is held for review.
+
+1. Use Node.js 22.16 or later and an approved, short-lived read-only QA API credential. Keep the credential in a regular JSON file outside the checkout, owned by the operator with permissions `0600`. Use the verified HTTPS API origin without a path. The token field contains the bearer value without the `Bearer` prefix. Do not copy browser credentials, put secrets on the command line or save a temporary Dropbox URL.
+
+```json
+{"origin":"https://qa-api.example.test","token":"REPLACE_WITH_APPROVED_READ_ONLY_TOKEN"}
+```
+
+2. Set `ACCESS_FILE` to the absolute file path and `BATCH_ID` to the active pilot ID. Build the one-off image. Check one PDF first, then run a full preview. Both checks write staging audit events without attaching files.
+
+```sh
+docker compose -f compose.staging.yaml build app
+node tools/import-qa-scans.mjs "$BATCH_ID" --access-file "$ACCESS_FILE" --sample
+node tools/import-qa-scans.mjs "$BATCH_ID" --access-file "$ACCESS_FILE"
+```
+
+3. Check that `sourceChecked` equals `references` and that `ready` plus `verified` covers every reference. Investigate any failures or conflicts before applying. Pause concurrent staging edits and use one importer at a time.
+
+```sh
+node tools/import-qa-scans.mjs "$BATCH_ID" --access-file "$ACCESS_FILE" --apply
+docker compose -f compose.staging.yaml exec -T app node server/verify.mjs "$BATCH_ID"
+```
+
+Each run reads fresh source data. Access denials, rate limits, connection failures and exceeding the 256 MiB encrypted memory cache stop the run before any attachment is added. As in the local workflow, missing, invalid or duplicate scans can be held while other eligible files are attached. Check for zero pending files and review **Audit log** for individual outcomes. A rerun compares stored files to the source and verifies their encrypted readback.
+
+The host passes PDF bytes through a pipe to the isolated staging job. It keeps credentials and temporary links out of the container and writes no plaintext download files. The one-off Compose override disables container logs because the pipe carries sensitive references. Use it only through the command above. Keep the host, Docker daemon and staging volumes private.
