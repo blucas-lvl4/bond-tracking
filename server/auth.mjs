@@ -14,7 +14,7 @@ export async function hashPassword(password) {
   return 'scrypt-v1:' + salt.toString('hex') + ':' + key.toString('hex')
 }
 
-export function authenticator(filename, { preview = false, now = Date.now } = {}) {
+export function authenticator(filename, { preview = false, demoEditing = false, now = Date.now } = {}) {
   if (preview) check(filename, 'Preview requires a user directory.')
   if (filename === undefined) return () => ({ id: 'demo', name: 'Avery Ellis', role: 'Administrator' })
   const users = JSON.parse(readFileSync(filename, 'utf8'))
@@ -38,7 +38,9 @@ export function authenticator(filename, { preview = false, now = Date.now } = {}
         typeof expiresAt === 'string' &&
           Number.isFinite(expiry) &&
           new Date(expiry).toISOString() === expiresAt &&
-          (!preview || (role === 'Viewer' && expiry <= now() + 30 * 86400000)),
+          (!preview ||
+            ((role === 'Viewer' || (demoEditing === true && role === 'Staff')) &&
+              expiry <= now() + 30 * 86400000)),
         'Check account expiration and preview permissions.',
       )
     }

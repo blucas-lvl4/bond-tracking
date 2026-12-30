@@ -96,6 +96,7 @@ export function indexData(data: Data) {
     add(i.bondId, i.number + ' ' + i.description)
   }
   for (const n of data.notes) add(n.bondId, n.text)
+  for (const file of data.documents) add(file.bondId, file.name)
   return { parties, bonds, balance, keywords }
 }
 export type Index = ReturnType<typeof indexData>

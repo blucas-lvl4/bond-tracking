@@ -49,6 +49,7 @@ import {
 } from './types'
 import { hasValue } from './common'
 import { SampleFiles } from './SampleFiles'
+import { StaffScans, useStaffUploads } from './StaffScans'
 import { SampleTransaction } from './SampleTransaction'
 import { sampleDocumentCount } from './sampleDocuments'
 import './records.css'
@@ -848,6 +849,7 @@ function BondEditor({
   onSaved: (id: string) => void
 }) {
   const [b, setBond] = useState(initial)
+  const [filled, setFilled] = useState(false)
   const [newContact, setNewContact] = useState<LinkField | null>(null)
   const [busy, setBusy] = useState(false)
   const dirty = JSON.stringify(b) !== JSON.stringify(initial)
@@ -861,6 +863,75 @@ function BondEditor({
     }
   }
   const title = duplicate ? 'Duplicate bond' : b.id ? 'Edit bond' : 'New bond'
+  const starter =
+    ctx.data.demo &&
+    !ctx.data.staging &&
+    !b.id &&
+    !duplicate &&
+    ctx.data.bonds.find(
+      (row) =>
+        /^b-\d+$/.test(row.id) &&
+        row.status === 'Open' &&
+        !row.legacy &&
+        (!initial.office || row.office === initial.office) &&
+        row.category === initial.category &&
+        row.amount > 0 &&
+        row.premium > 0,
+    )
+  function fillSample() {
+    if (!starter || dirty || busy) return
+    const codes = new Set(
+      ctx.data.bonds
+        .flatMap((row) => [row.number, row.caseNumber, row.dayFile])
+        .map((code) => code.toUpperCase()),
+    )
+    let n = 1001
+    while (['DEMO-', 'CASE-', 'FILE-'].some((prefix) => codes.has(prefix + n))) n++
+    const {
+      office,
+      type,
+      category,
+      surety,
+      court,
+      agent,
+      underwriter,
+      principal,
+      attorney,
+      obligee,
+      paralegal,
+      amount,
+      premium,
+      suretyPercent,
+    } = starter
+    const effective = today()
+    const years =
+      refs.find((r) => r.kind === 'Bond type' && r.category === category && r.name === type)?.term || 1
+    setBond({
+      ...initial,
+      office,
+      type,
+      category,
+      surety,
+      court,
+      agent,
+      underwriter,
+      principal,
+      attorney,
+      obligee,
+      paralegal,
+      amount,
+      premium,
+      suretyPercent,
+      number: 'DEMO-' + n,
+      caseNumber: 'CASE-' + n,
+      dayFile: 'FILE-' + n,
+      effective,
+      anniversary: addYears(effective, years),
+      description: type + ' bond premium',
+    })
+    setFilled(true)
+    void ctx.log('Filled sample bond details', 'New bond')
+  }
   async function save(e: FormEvent) {
     e.preventDefault()
     if (busy) return
@@ -896,6 +967,20 @@ function BondEditor({
           <Close onClick={cancel} />
         </div>
         <div className="bs-pad">
+          {starter && (
+            <div className="bs-info demo-starter">
+              <span>
+                {filled
+                  ? 'Review the details, then create the bond to try issuing it.'
+                  : 'Use fictional details and files only. Changes are saved in this demo.'}
+              </span>
+              {!dirty && (
+                <button className="btn small" type="button" onClick={fillSample} disabled={busy}>
+                  Fill sample details
+                </button>
+              )}
+            </div>
+          )}
           {duplicate && (
             <div className="bs-info">
               The copy starts with blank numbers and dates. Notes, files and ledger entries stay with the
@@ -1071,7 +1156,7 @@ function BondEditor({
                   ['suretyPercent', 'Surety (%)'],
                 ] as const
               ).map(([field, label]) => (
-                <label key={field} className="field">
+                <label key={field + String(filled)} className="field">
                   {label}
                   <input
                     type="number"
@@ -1796,6 +1881,7 @@ function SampleActions({
 
 function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplicate: boolean) => void }) {
   const { data, billing, close, log } = ctx
+  const uploads = useStaffUploads(ctx, b)
   const [tab, setTab] = useState<Tab>('Overview')
   const [flow, setFlow] = useState<Bond | null>(null)
   const [note, setNote] = useState<Note | null>(null)
@@ -1829,7 +1915,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
   const noteCount = notes.length + (archivedOnly?.length || 0)
   const samples = data.demo && !data.staging ? sampleDocumentCount(b) : 0
   const stored = data.demo && !canWrite(ctx) ? 0 : data.documents.filter((d) => d.bondId === b.id).length
-  const fileCount = samples + stored
+  const fileCount = uploads.enabled ? stored : samples + stored
   const canEdit = canWrite(ctx)
   const show = (t: Tab) => {
     setTab(t)
@@ -1858,12 +1944,12 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
     void log('Opened bond invoices', nameOf(b), b.id)
     billing(b.id)
   }
-  const sampleViewer = !!samples && data.user.role === 'Viewer'
+  const sampleActions = !!samples && (data.user.role === 'Viewer' || uploads.enabled)
   function printStatement() {
     void log('Previewed sample bond statement', nameOf(b), b.id)
     setPrinting(true)
   }
-  const statement = sampleViewer && printing && (
+  const statement = sampleActions && printing && (
     <div className="bs-statement">
       <header>
         <strong>Bond Services</strong>
@@ -1991,6 +2077,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
   )
   return (
     <Layer label={'Bond ' + nameOf(b)} drawer close={close}>
+      {uploads.input}
       <div className="bs-top">
         <div>
           <div className="bs-id">
@@ -2007,7 +2094,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
           </div>
           <span className="muted">{[b.type, b.office].filter(Boolean).join(' · ')}</span>
         </div>
-        {sampleViewer && (
+        {sampleActions && (
           <SampleActions
             opened={() => void log('Opened bond actions', nameOf(b), b.id)}
             commands={[
@@ -2098,6 +2185,24 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                 <strong>{noPostedBalance ? '—' : money(outstanding / 100)}</strong>
               </button>
             </div>
+            {uploads.enabled && (
+              <div className="sf-overview">
+                <button className="bs-link" onClick={() => show('Files')}>
+                  <Paperclip size={16} /> Scanned Files ({stored}) <ArrowUpRight size={14} />
+                </button>
+                <button
+                  className="btn primary small"
+                  disabled={!!uploads.progress}
+                  onClick={() => {
+                    show('Files')
+                    uploads.choose()
+                  }}
+                >
+                  <Upload /> {uploads.progress ? 'Uploading…' : 'Upload files'}
+                </button>
+                <small>Encrypted demo storage. Use fictional documents only.</small>
+              </div>
+            )}
             <SampleTransaction ctx={ctx} bond={b} />
             <Section title="Bond information" icon={<ShieldCheck />}>
               <Details
@@ -2298,16 +2403,19 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
         {tab === 'Files' && (
           <>
             {source && <SourceFiles files={source.files} />}
+            {uploads.enabled && <StaffScans ctx={ctx} bond={b} queue={uploads} />}
             {!!samples && (
               <SampleFiles
                 key={b.id}
                 ctx={ctx}
                 bond={b}
                 emailRequested={emailRequested}
+                saveExamples={uploads.enabled ? uploads.upload : undefined}
+                saving={!!uploads.progress}
                 onEmailReady={() => setEmailRequested(false)}
               />
             )}
-            {(!data.demo || canEdit) && <AttachmentList ctx={ctx} bondId={b.id} />}
+            {!uploads.enabled && (!data.demo || canEdit) && <AttachmentList ctx={ctx} bondId={b.id} />}
           </>
         )}
         {tab === 'Source' && source && <SourceRecord source={source} />}

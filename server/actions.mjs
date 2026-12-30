@@ -345,6 +345,12 @@ async function upload(store, user, input) {
     content.length && content.length <= 32 * 1024 * 1024 && content.toString('base64') === input.base64,
     'Provide a non-empty file up to 32 MiB.',
   )
+  if (store.preview) {
+    const pdf = /\.pdf$/i.test(target.name) && isScanPdf(content)
+    const png = /\.png$/i.test(target.name) && content.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
+    const jpeg = /\.jpe?g$/i.test(target.name) && content.subarray(0, 3).toString('hex') === 'ffd8ff'
+    check(pdf || png || jpeg, 'Choose a PDF, PNG or JPEG with a matching file extension.', 415)
+  }
   return saveDocument(store, user, target, content)
 }
 

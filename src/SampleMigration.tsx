@@ -9,7 +9,7 @@ import './sample-migration.css'
 const count = (n: number) => n.toLocaleString('en-US')
 const filters = ['All records', 'With history', 'No history', 'Check IDs']
 
-// The viewer sees only the synthetic workspace that was already loaded. This
+// The demo sees only the synthetic workspace that was already loaded. This
 // describes its internal links, without contacting import or staging endpoints.
 function sampleRows(data: Data, index: Index, office: string) {
   const totals = (keys: string[]) => {
@@ -23,6 +23,7 @@ function sampleRows(data: Data, index: Index, office: string) {
   const invoiceBonds = new Map(data.invoices.map((i) => [i.id, i.bondId]))
   const entries = totals(data.entries.map((e) => invoiceBonds.get(e.invoiceId) ?? ''))
   const renewals = totals(data.renewals.map((r) => r.bondId))
+  const uploaded = totals(data.documents.map((d) => d.bondId))
   return data.bonds
     .filter((b) => !office || office === b.office)
     .map((b) => {
@@ -34,7 +35,14 @@ function sampleRows(data: Data, index: Index, office: string) {
         principal
       const values = [notes, invoices, entries, renewals].map((m) => m.get(b.id) ?? 0)
       const status = !valid ? 3 : values.some(Boolean) ? 1 : 2
-      return { b, principal, values, status, files: sampleDocumentCount(b) }
+      return {
+        b,
+        principal,
+        values,
+        status,
+        files: sampleDocumentCount(b),
+        uploaded: uploaded.get(b.id) ?? 0,
+      }
     })
 }
 
@@ -43,6 +51,7 @@ export function SampleMigration({ data, office, index, openBond, log }: Context 
   const [filter, setFilter] = useState(0)
   const [page, setPage] = useState(0)
   const rows = useMemo(() => sampleRows(data, index, office), [data, office, index])
+  const editing = data.user.role === 'Staff'
   useLogFilter(log, 'Searched sample mapping', search ? 'Search active' : '')
   const amounts = filters.map((_, i) => (i ? rows.filter((r) => r.status === i).length : rows.length))
   const terms = search.toLowerCase().trim().split(/\s+/)
@@ -62,7 +71,7 @@ export function SampleMigration({ data, office, index, openBond, log }: Context 
         </div>
         <span className="badge sample-viewer">
           <ShieldCheck size={15} />
-          Read-only preview
+          {editing ? 'Editable demo' : 'Read-only preview'}
         </span>
       </header>
       <div className="sample-migration">
@@ -100,8 +109,11 @@ export function SampleMigration({ data, office, index, openBond, log }: Context 
             </dl>
             <p className="muted">
               <FileText size={15} />
-              {count(rows.reduce((n, r) => n + r.files, 0))} sample PDFs · Open a bond and select Files to
-              inspect them.
+              <span>
+                {count(rows.reduce((n, r) => n + r.files, 0))} sample PDFs
+                {editing && ' · ' + count(rows.reduce((n, r) => n + r.uploaded, 0)) + ' uploads'}
+                {' · '}Open a bond and select Files to inspect them.
+              </span>
             </p>
           </div>
         </section>
@@ -152,41 +164,48 @@ export function SampleMigration({ data, office, index, openBond, log }: Context 
                   {history.map((h) => (
                     <th key={h}>{h}</th>
                   ))}
-                  <th>PDFs</th>
+                  <th>{editing ? 'Files' : 'PDFs'}</th>
                   <th>Result</th>
                   <th aria-label="Open bond" />
                 </tr>
               </thead>
               <tbody>
-                {results.slice(page * 20, page * 20 + 20).map(({ b, principal, values, status, files }) => (
-                  <tr key={b.id} onClick={() => openBond(b.id)}>
-                    <td>
-                      {b.dayFile || '—'} <ArrowRight size={14} />
-                    </td>
-                    <td>
-                      <button className="id-text" aria-label={'Open bond ' + (b.number || b.caseNumber)}>
-                        {b.number || 'View bond'}
-                      </button>
-                      <small>{b.caseNumber || 'No case number'}</small>
-                    </td>
-                    <td>
-                      {principal || 'Unassigned'}
-                      <small>{b.office}</small>
-                    </td>
-                    {values.map((v, i) => (
-                      <td className={v ? '' : 'muted'} data-field={history[i]} key={history[i]}>
-                        {count(v)}
+                {results
+                  .slice(page * 20, page * 20 + 20)
+                  .map(({ b, principal, values, status, files, uploaded }) => (
+                    <tr key={b.id} onClick={() => openBond(b.id)}>
+                      <td>
+                        {b.dayFile || '—'} <ArrowRight size={14} />
                       </td>
-                    ))}
-                    <td data-field="PDFs">{count(files)}</td>
-                    <td>
-                      <span className={'sample-status-' + status}>{filters[status]}</span>
-                    </td>
-                    <td>
-                      <ChevronRight size={16} />
-                    </td>
-                  </tr>
-                ))}
+                      <td>
+                        <button className="id-text" aria-label={'Open bond ' + (b.number || b.caseNumber)}>
+                          {b.number || 'View bond'}
+                        </button>
+                        <small>{b.caseNumber || 'No case number'}</small>
+                      </td>
+                      <td>
+                        {principal || 'Unassigned'}
+                        <small>{b.office}</small>
+                      </td>
+                      {values.map((v, i) => (
+                        <td className={v ? '' : 'muted'} data-field={history[i]} key={history[i]}>
+                          {count(v)}
+                        </td>
+                      ))}
+                      <td
+                        data-field={editing ? 'Files' : 'PDFs'}
+                        title={files + ' sample PDFs · ' + uploaded + ' uploads'}
+                      >
+                        {count(files + uploaded)}
+                      </td>
+                      <td>
+                        <span className={'sample-status-' + status}>{filters[status]}</span>
+                      </td>
+                      <td>
+                        <ChevronRight size={16} />
+                      </td>
+                    </tr>
+                  ))}
               </tbody>
             </table>
           </div>

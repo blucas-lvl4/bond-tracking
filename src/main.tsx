@@ -124,7 +124,7 @@ function Finder({
               autoFocus
               type="search"
               value={q}
-              placeholder="Search all offices by bond, party, invoice or case"
+              placeholder="Search by bond, party, invoice, case or filename"
               onChange={(e) => {
                 query(e.target.value)
                 choose(0)
@@ -333,7 +333,8 @@ function App() {
     openBond('new')
   }
   const canImport = data.staging && data.user.role === 'Administrator'
-  const sampleViewer = data.demo && !data.staging && data.user.role === 'Viewer'
+  const hostedDemo = data.demo && !data.staging && ['Viewer', 'Staff'].includes(data.user.role)
+  const editingDemo = hostedDemo && data.user.role === 'Staff'
   const ctx: Context = { data, save, log, openBond, office }
   const renewals = data.bonds.filter(
     (b) => (!office || b.office === office) && renewal(b, renewalWindow(data)),
@@ -368,7 +369,7 @@ function App() {
               <h3>{group}</h3>
               {(Object.entries(items) as [Page, LucideIcon][])
                 .filter(([p]) => p !== 'Imports' || canImport)
-                .filter(([p]) => p !== 'Migration progress' || sampleViewer)
+                .filter(([p]) => p !== 'Migration progress' || hostedDemo)
                 .map(([p, Icon]) => (
                   <button
                     key={p}
@@ -409,7 +410,7 @@ function App() {
             <div>
               <strong>{data.user.name}</strong>
               {data.demo && <span className="demo-tag">Demo</span>}
-              <small>{data.user.role}</small>
+              <small>{editingDemo ? 'Demo editor' : data.user.role}</small>
             </div>
           </div>
         </div>
@@ -434,6 +435,17 @@ function App() {
             <kbd>⌘ K</kbd>
           </button>
           <div className="utilities">
+            {editingDemo && (
+              <button
+                type="button"
+                className="demo-mode"
+                onClick={() => open('help')}
+                title="Editable demo · Use fictional data and files only"
+              >
+                <Database size={14} />
+                <span>Editable demo</span>
+              </button>
+            )}
             {page !== 'Overview' && !['Maintenance', 'Audit log', 'Imports'].includes(page) && officePicker}
             {data.staging ? (
               <span className="stage-tag" title="Isolated workspace · No outbound calling or billing">
@@ -476,12 +488,12 @@ function App() {
         <main>
           {error && <p className="danger">Refresh failed. {error}</p>}
           {page === 'Imports' && canImport && <Imports {...ctx} reload={load} />}
-          {page === 'Migration progress' && sampleViewer && (
+          {page === 'Migration progress' && hostedDemo && (
             <SampleMigration {...ctx} index={index} key={office} />
           )}
           {(page === 'Overview' ||
             (page === 'Imports' && !canImport) ||
-            (page === 'Migration progress' && !sampleViewer)) && (
+            (page === 'Migration progress' && !hostedDemo)) && (
             <>
               <div className="page-head">
                 <div>
@@ -577,7 +589,9 @@ function App() {
               <p className="demo-note">
                 {data.user.role === 'Viewer'
                   ? 'This read-only preview uses fictional records. Your viewer access is temporary.'
-                  : 'This is a local demo with fictional data and a shared administrator account. Only use sample records.'}
+                  : editingDemo
+                    ? 'Your changes and uploaded files persist in an encrypted demo workspace shared by demo editors. Use fictional data only. The read-only viewer stays separate.'
+                    : 'This is a local demo with fictional data and a shared administrator account. Only use sample records.'}
               </p>
             )}
             <h3>Find a record</h3>
@@ -589,8 +603,11 @@ function App() {
               <>
                 <h3>Issue and renew</h3>
                 <p>
-                  Start a new bond and link its principal. Issue an unissued bond or renew an open bond from
-                  its record. Review the draft under Invoices before posting.
+                  {editingDemo
+                    ? 'Choose New bond and Fill sample details, or enter your own fictional details. Save with Create bond. '
+                    : 'Start a new bond and link its principal. '}
+                  Choose Issue bond from an unissued record or Renew bond from an open record. Review the
+                  draft under Invoices before posting.
                 </p>
               </>
             )}
@@ -598,15 +615,18 @@ function App() {
               <>
                 <h3>Review scanned files</h3>
                 <p>
+                  {editingDemo &&
+                    'Save a bond, then upload sample PDFs, PNGs or JPEGs up to 32 MiB each from Files. '}
                   Open Files on a bond to inspect individual pages, download a PDF package or simulate an
                   email. Use sample files only.
                 </p>
                 <h3>Try QuickBooks Online</h3>
                 <p>
                   Open Invoices and connect the demo. Match a customer, sync a posted invoice, simulate
-                  sending it and reconcile a payment. The demo clears on refresh. No email or payment is sent.
+                  sending it and reconcile a payment. The QuickBooks simulation clears on refresh. No email or
+                  payment is sent.
                 </p>
-                {sampleViewer && (
+                {hostedDemo && (
                   <>
                     <h3>Trace imported records</h3>
                     <p>

@@ -1,11 +1,21 @@
 # Temporary internet preview
 
-This Compose project publishes fictional sample data through a TLS proxy. The Node service only has an internal network and its own encrypted volume. It has no access to local staging, the private deployment, the migration archive or any customer files. It requires a separate key and at least one expiring Viewer account. Signed-in users can inspect reports and simulated workflows. Only audit events can be written.
+This Compose project publishes fictional sample data through a TLS proxy. The Node service only has an internal network and its own encrypted volume. It has no access to local staging, the private deployment, the migration archive or any customer files. It requires a separate key and an expiring account. The default Viewer workspace only permits audit writes. The optional Staff workspace starts with the same synthetic portfolio. Staff can save and manage sample records and upload files. All Staff accounts share the editable data. Each role has its own database, document directory, derived encryption keys and audit log. Viewers cannot see editor changes or retrieve editor uploads. Account expiry leaves saved work intact.
+
+Use only fictional information and test documents in both workspaces. Email, QuickBooks and calls are simulated. No external invoices or payments are sent. Uploaded content is checked for extension, size and basic file signatures. Malware scanning is still required before handling real documents.
+
+## Editable demo walkthrough
+
+1. Sign in with a Staff account in a fresh private window. Check for **Editable demo**. If a Viewer is already signed in, use a separate browser profile or close all private windows first.
+2. Choose **New bond → Fill sample details** to complete a fictional example with an existing principal, or enter your own sample details. Choose **Create bond**, then **Edit bond** to change and save a field.
+3. Open **Files → Upload files** or drag sample PDFs, PNGs or JPEGs into the drop zone. The limit is 32 MiB per file. To try this without local files, select generated examples and choose **Save to bond**. Saved copies persist independently of later edits. Select saved scans to simulate email or open a scan to review or download it. Quick search includes uploaded filenames.
+4. Choose **Issue bond**, review the date and draft amount, and confirm. Choose **Renew bond** to extend the anniversary. The ledger shows separate draft invoices unless invoicing is disabled. Post a draft in Invoices and record a sample receipt in Accounting to change the internal balance. The separate QuickBooks simulation only updates its own tab's simulated balances.
+5. Check **History**, refresh and reopen the bond. All saved records, attachments and server audit events persist across sessions. See the walkthrough below for the read-only projections and other simulations.
 
 ## Sample walkthrough
 
 1. Choose **Migration progress**. Filter by office and review linked notes, invoices, ledger entries, renewals and generated PDF counts. Open a row to inspect that bond. These totals describe the fictional workspace only. Real counts remain under Imports on the encrypted staging host.
-2. On an open bond, expand **Preview renewal**. Adjust the anniversary and premium to see the projected draft, then choose **Actions → Print statement** to review the unchanged posted balance. On an unissued record, use **Preview bond issue**.
+2. As a Viewer, on an open bond expand **Preview renewal**. Adjust the anniversary and premium to see the projected draft, then choose **Actions → Print statement** to review the unchanged posted balance. On an unissued record, use **Preview bond issue**.
 3. Choose **Actions → Scanned Files**. Review a multipage copy, select documents and download a combined sample PDF. **Email Files** prepares a simulated message with those documents. Opening this shortcut with nothing selected includes the entire sample package. Local file previews stay on this device and are excluded from packages. Only use fictional test files.
 4. Under **Invoices** or **Accounting**, open **QuickBooks Online Demo**. Connect the demo, match a customer, sync a posted invoice, check duplicate detection, simulate email, inspect the outbox, simulate a payment and reconcile it. The working balances live in the current tab. Reloading the page clears the simulation.
 5. In **Softphone**, choose a principal with a single bond or an attorney with multiple matches. Try answering, muting, holding, selecting a record, transferring and calling back from **Recent**. Use **Parties → Simulate call** inside a bond to place a mock outbound call already linked to the record. These controls use no microphone or external phone service.
@@ -15,13 +25,23 @@ This Compose project publishes fictional sample data through a TLS proxy. The No
 
 1. Use a dedicated host with Docker Compose, an approved DNS record and inbound TCP ports 80 and 443. Check existing web services before binding either port. Use an exact, validated hostname in `PREVIEW_HOST`. The proxy manages TLS using [Caddy automatic HTTPS](https://caddyserver.com/docs/automatic-https). For a temporary public IPv4 endpoint only, set the host to its verified address and `PREVIEW_TLS_MODE=shortlived_ip` to request the [short-lived ACME certificate profile](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability). Leave the mode unset for a DNS name. Never bypass certificate warnings.
 2. Generate an independent, random 32-byte key with `openssl rand -hex 32`. Store only the resulting 64 hexadecimal characters and an optional final newline in a protected file. Keep all secret files outside the checkout. Never reuse a staging or production key.
-3. Create a new Viewer file from a password manager or secure prompt. Pipe a random password of 20–256 printable ASCII characters without spaces to the helper. Its arguments are a unique username, an absolute path for a new verifier file and a lifetime of 1–30 days. It emits only the username and UTC expiry. Save the password in a password manager. Use a different account for each person.
+3. Create a new Viewer file from a password manager or secure prompt. Pipe a random password of 20–256 printable ASCII characters without spaces to the helper. Its arguments are a unique username, an absolute path for a new verifier file, a lifetime of 1–30 days and an optional role. It emits only the username, role and UTC expiry. Save the password in a password manager. Use a different account for each person.
 
 ```sh
 node tools/create-viewer.mjs viewer "$PREVIEW_USERS_FILE" 7
 ```
 
 The helper requires redirected input and refuses to overwrite an existing file. Give the container user (UID 1000 in the supplied image) read access only to the key and verifier, inside an operator-controlled directory. Set `PREVIEW_KEY_FILE` and `PREVIEW_USERS_FILE` to the absolute paths. Never put the password in an environment file, shell argument, Git, logs or an image.
+
+### Enable editing
+
+Create an additional account with its own password through redirected input. Use a new verifier path and keep it separate from the Viewer file.
+
+```sh
+node tools/create-viewer.mjs editor "$EDITOR_FILE" 7 Staff
+```
+
+Combine the two JSON arrays into a new private file containing both account objects. Set `PREVIEW_USERS_FILE` to its absolute path and set `BOND_DEMO_EDITING=1` in the preview Compose environment. Only this explicit setting allows Staff accounts. The server refuses Administrator accounts and any account missing its expiry. To return to viewer-only mode, restore the Viewer file, remove the opt-in and recreate the services. Keep the editor storage for subsequent sessions.
 
 ## Deploy and verify
 
@@ -36,7 +56,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' "https://$PREVIEW_HOST/api/data"
 curl --user viewer --fail --silent --show-error -o /dev/null "https://$PREVIEW_HOST/"
 ```
 
-The first two requests should return 401. The last command prompts for the password and should succeed. Check that HTTP redirects to HTTPS and the app displays sample data, a Viewer role and no write controls. Staging, intake, document and migration routes remain unavailable. Never send a password to the HTTP endpoint.
+The first two requests should return 401. The last command prompts for the password and should succeed. Check that HTTP redirects to HTTPS and the app displays sample data, a Viewer role and no write controls. Verify that a Viewer cannot change bonds or download an uploaded scan. If editing is enabled, sign in separately as Staff and test the editable workflow. Staging, intake and private migration routes remain unavailable to both roles. Never send a password to the HTTP endpoint.
 
 ## End or rotate access
 

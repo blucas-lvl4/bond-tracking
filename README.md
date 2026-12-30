@@ -22,7 +22,7 @@ Open [Bond Services](http://127.0.0.1:4287). To select a different loopback port
 6. Choose **Softphone** and select a simulated principal or attorney. A unique caller and bond open automatically. Multiple matches require selection. An active form takes priority. Simulate outbound calls from a party or the dial pad.
 7. Under **Audit log**, open an event to inspect the user, time, source, affected record and any field changes. The **History** tab restricts the timeline to one bond.
 
-The [protected viewer walkthrough](docs/preview.md#sample-walkthrough) also covers sample migration tracking, printable bond statements and issue and renewal projections. The protected viewer has its own account, encrypted volume and read-only permissions.
+The [protected viewer walkthrough](docs/preview.md#sample-walkthrough) also covers sample migration tracking, printable bond statements and issue and renewal projections. The [editable demo](docs/preview.md#editable-demo-walkthrough) supports saving changes and uploading fictional scans. Editors and viewers use separate encrypted workspaces.
 
 ## Storage and migration
 
@@ -60,7 +60,7 @@ The suite uses temporary databases, simulated S3 clients and synthetic migration
 | `tools/` | Local Dropbox inventory and import commands |
 | `tests/` | Node test suites |
 | `compose.yaml` | Demo on port 4287 |
-| `compose.preview.yaml` | Expiring HTTPS viewer for fictional records only |
+| `compose.preview.yaml` | Expiring HTTPS viewer and optional editor for fictional records |
 | `compose.staging.yaml` | Encrypted local staging and import review on port 4291 |
 | `compose.private.yaml` | Separate authenticated deployment on port 4288 |
 

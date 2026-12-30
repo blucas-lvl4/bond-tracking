@@ -19,7 +19,20 @@ import { sampleDocuments, samplePdf, type SampleDocument, type Sheet } from './s
 import type { Bond, Context } from './types'
 
 type Props = { ctx: Context; bond: Bond }
-type LocalPreview = { file: File; type: string }
+export type LocalPreview = { file: File; type: string }
+
+// Use the file signature for the preview's object URL. Never render arbitrary
+// HTML, SVG or a MIME type supplied by a file picker or a response header.
+export async function scanType(file: Blob) {
+  if (!file.size || file.size > 32 * 1024 * 1024) return ''
+  const head = new Uint8Array(await file.slice(0, 8).arrayBuffer())
+  const prefix = (...bytes: number[]) => bytes.every((byte, i) => head[i] === byte)
+  if (prefix(0x25, 0x50, 0x44, 0x46, 0x2d) && /%%EOF\s*$/.test(await file.slice(-1024).text()))
+    return 'application/pdf'
+  if (prefix(0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10)) return 'image/png'
+  if (prefix(0xff, 0xd8, 0xff)) return 'image/jpeg'
+  return ''
+}
 
 function savePdf(name: string, pages: Sheet[]) {
   const url = URL.createObjectURL(samplePdf(pages))
@@ -179,16 +192,31 @@ function Preview({
   )
 }
 
-// Local selections never enter ctx.save, sample packages, storage or the audit target.
-function LocalFile({ item, close, opened }: { item: LocalPreview; close: () => void; opened: () => void }) {
+export function FilePreview({
+  item,
+  close,
+  opened,
+  saved = false,
+}: {
+  item: LocalPreview
+  close: () => void
+  opened: () => void
+  saved?: boolean
+}) {
   const [url, setUrl] = useState('')
+  const [failed, setFailed] = useState(false)
   useEffect(() => {
     const href = URL.createObjectURL(item.file.slice(0, item.file.size, item.type))
     setUrl(href)
     return () => URL.revokeObjectURL(href)
   }, [item])
   return (
-    <Modal title="Local preview" detail={item.file.name} close={close} wide={item.type !== 'application/pdf'}>
+    <Modal
+      title={saved ? 'Saved scan' : 'Local preview'}
+      detail={item.file.name}
+      close={close}
+      wide={item.type !== 'application/pdf'}
+    >
       <div className="bs-pad sf-local">
         {item.type === 'application/pdf' ? (
           <>
@@ -204,25 +232,37 @@ function LocalFile({ item, close, opened }: { item: LocalPreview; close: () => v
               Open PDF in browser <ArrowUpRight />
             </a>
           </>
+        ) : failed ? (
+          <p className="bs-error" role="alert">
+            This image could not be displayed.
+          </p>
         ) : (
-          url && <img alt="Local scan preview" src={url} />
+          url && (
+            <img
+              alt={saved ? 'Saved scan preview' : 'Local scan preview'}
+              src={url}
+              onError={() => setFailed(true)}
+            />
+          )
         )}
         <p className="muted">
-          This file stays on your device. Closing the preview removes it from this demo.
+          {saved
+            ? 'This scan is saved in encrypted demo storage and linked to this bond.'
+            : 'This file stays on your device. Closing the preview removes it from this demo.'}
         </p>
       </div>
     </Modal>
   )
 }
 
-function EmailFiles({
+export function EmailFiles({
   ctx,
   bond,
   files,
   close,
   complete,
 }: Props & {
-  files: SampleDocument[]
+  files: { name: string; id?: string }[]
   close: () => void
   complete: () => void
 }) {
@@ -265,7 +305,7 @@ function EmailFiles({
             {files.length} {files.length === 1 ? 'attachment' : 'attachments'}
           </strong>
           {files.map((f) => (
-            <span key={f.name}>
+            <span key={f.id || f.name}>
               <Paperclip size={14} />
               {f.name}
             </span>
@@ -290,8 +330,16 @@ export function SampleFiles({
   bond,
   emailRequested,
   onEmailReady,
-}: Props & { emailRequested: boolean; onEmailReady: () => void }) {
+  saveExamples,
+  saving,
+}: Props & {
+  emailRequested: boolean
+  onEmailReady: () => void
+  saveExamples?: (files: File[]) => Promise<void>
+  saving?: boolean
+}) {
   const files = useMemo(() => sampleDocuments(ctx.data, bond), [ctx.data, bond])
+  const staff = ctx.data.demo && !ctx.data.staging && ctx.data.user.role === 'Staff'
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('')
   const [chosen, setChosen] = useState<string[]>([])
@@ -341,14 +389,7 @@ export function SampleFiles({
     setMessage('')
     setReading(true)
     try {
-      if (!file.size || file.size > 32 * 1024 * 1024) throw new Error()
-      const head = new Uint8Array(await file.slice(0, 8).arrayBuffer())
-      const prefix = (...bytes: number[]) => bytes.every((byte, i) => head[i] === byte)
-      let type = ''
-      if (prefix(0x25, 0x50, 0x44, 0x46, 0x2d) && /%%EOF\s*$/.test(await file.slice(-1024).text()))
-        type = 'application/pdf'
-      if (prefix(0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10)) type = 'image/png'
-      if (prefix(0xff, 0xd8, 0xff)) type = 'image/jpeg'
+      const type = await scanType(file)
       if (!type) throw new Error()
       setLocal({ file, type })
       log('Opened local file preview', 'Local preview only')
@@ -364,8 +405,27 @@ export function SampleFiles({
     <section className="bs-section sf-files">
       <div className="bs-strip">
         <h3>
-          <Paperclip /> Scanned Files
+          <Paperclip /> {staff ? 'Example PDFs' : 'Scanned Files'}
         </h3>
+        {staff && saveExamples && (
+          <button
+            type="button"
+            className="btn small"
+            disabled={!selected.length || saving}
+            onClick={async (e) => {
+              const target = e.currentTarget.closest('.bs-pad')
+              log('Selected example PDFs for storage', names)
+              const copies = selected.map(
+                (file) => new File([samplePdf(file.pages)], file.name, { type: 'application/pdf' }),
+              )
+              await saveExamples(copies)
+              setChosen([])
+              target?.scrollTo({ top: 0 })
+            }}
+          >
+            <Upload /> Save to bond
+          </button>
+        )}
         <button
           className="btn primary small"
           disabled={!chosen.length}
@@ -378,6 +438,11 @@ export function SampleFiles({
           <Mail /> Email Files{chosen.length ? ' (' + chosen.length + ')' : ''}
         </button>
       </div>
+      {staff && (
+        <p className="muted">
+          Select examples to save a copy of the current bond details in Scanned Files or simulate an email.
+        </p>
+      )}
       <div className="sf-filters">
         <label className="bs-search">
           <Search size={15} />
@@ -423,7 +488,11 @@ export function SampleFiles({
               checked={visible.length > 0 && n === visible.length}
               onChange={(e) => choose(visible, e.target.checked)}
             />
-            {chosen.length ? chosen.length + ' selected' : 'Select files to email'}
+            {chosen.length
+              ? chosen.length + ' selected'
+              : staff
+                ? 'Select example PDFs'
+                : 'Select files to email'}
           </label>
           {chosen.length ? (
             <button
@@ -499,36 +568,40 @@ export function SampleFiles({
           </div>
         )}
       </div>
-      <input
-        type="file"
-        hidden
-        ref={input}
-        aria-label="Choose a local sample file"
-        accept="application/pdf,image/jpeg,image/png"
-        onChange={(e) => {
-          const f = e.target.files?.[0]
-          e.target.value = ''
-          if (f) void inspect(f)
-        }}
-      />
-      <button
-        className="sf-pick"
-        disabled={reading}
-        onClick={() => {
-          input.current?.click()
-          log('Opened local file chooser')
-        }}
-      >
-        <Upload size={20} />
-        <span>
-          <strong>{reading ? 'Checking file…' : 'Preview a local file'}</strong>
-          <small>PDF, JPEG or PNG up to 32 MiB · Stays on this device</small>
-        </span>
-      </button>
-      {!!error && (
-        <div role="alert" className="bs-error">
-          {error}
-        </div>
+      {!staff && (
+        <>
+          <input
+            type="file"
+            hidden
+            ref={input}
+            aria-label="Choose a local sample file"
+            accept="application/pdf,image/jpeg,image/png"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              e.target.value = ''
+              if (f) void inspect(f)
+            }}
+          />
+          <button
+            className="sf-pick"
+            disabled={reading}
+            onClick={() => {
+              input.current?.click()
+              log('Opened local file chooser')
+            }}
+          >
+            <Upload size={20} />
+            <span>
+              <strong>{reading ? 'Checking file…' : 'Preview a local file'}</strong>
+              <small>PDF, JPEG or PNG up to 32 MiB · Stays on this device</small>
+            </span>
+          </button>
+          {!!error && (
+            <div role="alert" className="bs-error">
+              {error}
+            </div>
+          )}
+        </>
       )}
       {preview && (
         <Preview
@@ -539,7 +612,7 @@ export function SampleFiles({
         />
       )}
       {local && (
-        <LocalFile
+        <FilePreview
           item={local}
           close={() => setLocal(undefined)}
           opened={() => log('Opened local PDF in browser', 'Local preview only')}

@@ -21,6 +21,19 @@ const mime = {
 }
 const anonymous = { id: 'anonymous', name: 'Anonymous' }
 const jsonLimit = 44 * 1024 * 1024
+const documentPath = /^\/api\/documents\/([a-z0-9-]+)$/i
+const demoActions = new Set([
+  'bond',
+  'party',
+  'note',
+  'issue',
+  'renew',
+  'document',
+  'invoice',
+  'entry',
+  'receipts',
+  'reference',
+])
 
 function json(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
@@ -68,8 +81,11 @@ function staticFile(path, res, dir) {
   res.end(bytes)
 }
 
-export function app(store, authenticate, dist = 'dist') {
+export function app(primary, authenticate, dist = 'dist', editor) {
+  let receivingLargeBody = false
   return createServer(async (req, res) => {
+    let store = primary
+    let holdingUpload = false
     let user = anonymous
     let route = 'request'
     let attempted = ''
@@ -108,11 +124,18 @@ export function app(store, authenticate, dist = 'dist') {
         res.setHeader('WWW-Authenticate', 'Basic realm="Bond Services", charset="UTF-8"')
         throw new Problem('Sign in to Bond Services.', 401)
       }
-      if (store.preview) {
-        check(user.role === 'Viewer' && store.demo && !store.staging, 'Preview access denied.', 403)
+      const editing = !!(primary.preview && editor && user.role === 'Staff')
+      if (primary.preview) {
+        if (editing) store = editor
+        check(
+          (editing || user.role === 'Viewer') && store.preview && store.demo && !store.staging,
+          'Preview access denied.',
+          403,
+        )
         check(
           route !== '/intake' &&
             (!route.startsWith('/api/') ||
+              (editing && documentPath.test(route)) ||
               ['/api/data', '/api/recent', '/api/audit', '/api/action'].includes(route)),
           'Unavailable in preview.',
           403,
@@ -142,12 +165,26 @@ export function app(store, authenticate, dist = 'dist') {
         return json(res, 200, imports[op](store, user, await readJson(req)))
       }
       if (route === '/api/action' && req.method === 'POST') {
-        const body = await readJson(req, store.preview ? 32 * 1024 : jsonLimit)
+        const limit = store.preview && !editing ? 32 * 1024 : jsonLimit
+        const size = Number(req.headers['content-length'])
+        check(!Number.isFinite(size) || size <= limit, 'Request too large.', 413)
+        // Bound large base64 requests on the small demo host. Short audit and
+        // editing requests can still proceed during an upload.
+        const large = editing && (!Number.isFinite(size) || size > 512 * 1024)
+        if (large) {
+          check(!receivingLargeBody, 'Another upload is in progress. Try again shortly.', 429)
+          receivingLargeBody = true
+          holdingUpload = true
+        }
+        const body = await readJson(req, limit)
         const candidate =
           body?.payload?.bondId || (['bond', 'issue', 'renew'].includes(body?.action) && body?.payload?.id)
         if (typeof candidate === 'string' && candidate.length < 128) bondId = candidate
         if (typeof body?.action === 'string' && /^[a-z]{1,32}$/.test(body.action)) attempted = body.action
-        if (store.preview) check(body?.action === 'log', 'Read-only preview.', 403)
+        if (store.preview && body?.action !== 'log') {
+          check(editing, 'Read-only preview.', 403)
+          check(demoActions.has(body?.action), 'Unavailable in this demo.', 403)
+        }
         const id = await perform(store, user, body?.action, body?.payload)
         return json(res, 200, { id })
       }
@@ -178,7 +215,7 @@ export function app(store, authenticate, dist = 'dist') {
         })
         return json(res, 200, store.history(bondId))
       }
-      const match = route.match(/^\/api\/documents\/([a-z0-9-]+)$/i)
+      const match = route.match(documentPath)
       if (match) {
         const file = store.read('document', match[1])
         bondId = file.bondId
@@ -217,6 +254,8 @@ export function app(store, authenticate, dist = 'dist') {
       }
       if (!res.headersSent) json(res, status, { error: message })
       else res.destroy()
+    } finally {
+      if (holdingUpload) receivingLargeBody = false
     }
   })
 }

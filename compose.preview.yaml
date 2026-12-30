@@ -17,6 +17,7 @@ services:
     environment:
       BOND_KEY_FILE: /run/secrets/viewer_key
       BOND_USERS_FILE: /run/secrets/viewers
+      BOND_DEMO_EDITING: ${BOND_DEMO_EDITING:-0}
       BOND_TIME_ZONE: America/Los_Angeles
     logging:
       options: { max-size: "5m", max-file: "3" }

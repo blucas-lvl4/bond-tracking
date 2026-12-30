@@ -1,4 +1,4 @@
-// Separate entry point for an expiring, read-only preview of synthetic data.
+// Separate entry point for expiring accounts on synthetic data only.
 import { existsSync } from 'node:fs'
 import { isIP } from 'node:net'
 import { join } from 'node:path'
@@ -50,13 +50,29 @@ export function previewServer(dir, dist = 'dist') {
     !existsSync(join(dir, 'demo.sqlite')) && !existsSync(join(dir, 'bonds.sqlite')),
     'Use a separate preview volume.',
   )
-  const authenticate = limitPreviewAttempts(authenticator(BOND_USERS_FILE, { preview: true }))
-  const key = subkey(storageKey(dir, false), true, 'viewer-preview')
-  const store = new Store(join(dir, 'preview'), seed, key)
+  const demoEditing = process.env.BOND_DEMO_EDITING === '1'
+  const authenticate = limitPreviewAttempts(authenticator(BOND_USERS_FILE, { preview: true, demoEditing }))
+  const key = storageKey(dir, false)
+  const store = new Store(join(dir, 'preview'), seed, subkey(key, true, 'viewer-preview'))
   store.preview = true
-  const server = app(store, authenticate, dist)
-  server.on('close', () => store.db.close())
-  return server
+  let editor
+  try {
+    // No editor writes, file metadata or audit details enter the viewer database.
+    if (demoEditing) {
+      editor = new Store(join(dir, 'editor'), seed, subkey(key, true, 'editor-preview'))
+      editor.preview = true
+    }
+    const server = app(store, authenticate, dist, editor)
+    server.on('close', () => {
+      store.db.close()
+      editor?.db.close()
+    })
+    return server
+  } catch (error) {
+    store.db.close()
+    editor?.db.close()
+    throw error
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -64,7 +80,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const { HOST = '127.0.0.1', PORT = '3000', DATA_DIR } = process.env
     const server = previewServer(DATA_DIR)
-    server.listen(Number(PORT), HOST, () => console.log('Bond Services read-only sample preview started.'))
+    server.listen(Number(PORT), HOST, () => console.log('Bond Services sample preview started.'))
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => server.close())
   } catch {
     // Configuration errors can include portions of the user directory or local paths.
