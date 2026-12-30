@@ -1,0 +1,14 @@
+**
+!package.json
+!package-lock.json
+!tsconfig.json
+!vite.config.ts
+!index.html
+!server/
+!server/*.mjs
+!src/
+!src/*.ts
+!src/*.tsx
+!src/*.css
+!public/
+!public/shield.svg

@@ -1,0 +1,144 @@
+export const offices = [
+  'Los Angeles',
+  'San Diego',
+  'Inland Empire',
+  'Orange County',
+  'Concord',
+  'Sacramento',
+  'San Jose',
+  'Fort Worth',
+  'Arizona',
+]
+export const classes = ['Probate', 'L&P', 'Lost Note', 'Contract', 'Commercial', 'Civil']
+export const statuses = [
+  'Open',
+  'Unissued',
+  'Closed',
+  'Collection',
+  'In Claim',
+  'Informally Closed',
+  'Suspense Acct',
+  'Earned',
+  'No Bill',
+  'Favor',
+  'Direct Collection (Surety)',
+  'Bond Services',
+]
+export const roles = ['Principal', 'Obligee', 'Attorney', 'Law firm', 'Paralegal', 'Subagent']
+export type Party = {
+  id: string
+  name: string
+  role: string
+  phone: string
+  email: string
+  address: string
+  company: string
+}
+export type Bond = {
+  id: string
+  number: string
+  caseNumber: string
+  status: string
+  category: string
+  type: string
+  office: string
+  surety: string
+  court: string
+  agent: string
+  underwriter: string
+  amount: number
+  premium: number
+  issued: string
+  effective: string
+  anniversary: string
+  exonerated: string
+  closed: string
+  specialNotice: string
+  principal: string
+  obligee: string
+  attorney: string
+  paralegal: string
+  subagent: string
+  flags: string[]
+  mailTo: string
+  description: string
+  dayFile: string
+  suretyPercent: number
+  updatedAt: string
+}
+export type Note = {
+  id: string
+  bondId: string
+  text: string
+  author: string
+  at: string
+  pinned: boolean
+  tag: string
+}
+export type Invoice = {
+  id: string
+  bondId: string
+  number: string
+  amount: number
+  due: string
+  issued: string
+  description: string
+  status: 'Draft' | 'Posted'
+  batch: string
+}
+export type Entry = {
+  id: string
+  invoiceId: string
+  kind: 'Receipt' | 'Adjustment' | 'Return premium'
+  amount: number
+  date: string
+  reference: string
+  paidBy: string
+  depositDate: string
+}
+export type Reference = {
+  id: string
+  kind: 'Bond type' | 'Surety' | 'Court'
+  name: string
+  code: string
+  category: string
+  term: number
+  lead: number
+}
+export type DocumentMeta = {
+  id: string
+  bondId: string
+  name: string
+  size: number
+  at: string
+  author: string
+}
+export type Audit = {
+  id: number
+  source: string
+  actorId: string
+  entity: string
+  entityId: string
+  actor: string
+  at: string
+  action: string
+  target: string
+  bondId: string
+  changes: Record<string, [unknown, unknown]>
+}
+export type User = { id: string; name: string; role: string }
+export type Data = {
+  renewals: { id: string; bondId: string; date: string; premium: number; anniversary: string }[]
+  bonds: Bond[]
+  parties: Party[]
+  notes: Note[]
+  invoices: Invoice[]
+  entries: Entry[]
+  references: Reference[]
+  documents: DocumentMeta[]
+  user: User
+  demo: boolean
+}
+export type Save = (action: string, payload: object, success?: string) => Promise<string>
+export type Log = (action: string, target: string, bondId?: string) => Promise<void>
+export type Context = { data: Data; save: Save; log: Log; openBond: (id: string) => void; office: string }

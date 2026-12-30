@@ -1,0 +1,1963 @@
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Building2,
+  CalendarDays,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardCopy,
+  Clock3,
+  Copy,
+  DollarSign,
+  Download,
+  FileText,
+  History,
+  Mail,
+  MapPin,
+  NotebookPen,
+  Paperclip,
+  Pencil,
+  Phone,
+  Pin,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Upload,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react'
+import {
+  classes,
+  offices,
+  roles,
+  statuses,
+  type Audit,
+  type Bond,
+  type Context,
+  type Note,
+  type Party,
+} from './types'
+import './records.css'
+
+const links = [
+  ['principal', 'Principal'],
+  ['obligee', 'Obligee'],
+  ['attorney', 'Attorney'],
+  ['paralegal', 'Paralegal'],
+  ['subagent', 'Subagent'],
+] as const
+type LinkField = (typeof links)[number][0]
+const flags = ['Qualified', 'Collateral', 'JC', 'In claim', 'Up front', 'No invoice', 'No credit', 'NNP']
+const recipients = ['Principal', 'Attorney', 'Obligee', 'Subagent']
+const tags = ['Cash receipt', 'eWheel']
+const tabs = ['Overview', 'Parties', 'Ledger', 'Notes', 'Files', 'History'] as const
+type Tab = (typeof tabs)[number]
+const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+const money = (value: number) => usd.format(value)
+const date = (s: string) =>
+  s
+    ? new Date(s + 'T12:00:00').toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      })
+    : '—'
+const stamp = (s: string) =>
+  new Date(s).toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+function today() {
+  const d = new Date()
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+}
+function addYears(s: string, years: number) {
+  const d = new Date((s || today()) + 'T12:00:00Z')
+  const month = d.getUTCMonth()
+  d.setUTCFullYear(d.getUTCFullYear() + years)
+  if (month !== d.getUTCMonth()) d.setUTCDate(0)
+  return d.toISOString().slice(0, 10)
+}
+const emptyParty = (role = 'Principal'): Party => ({
+  name: '',
+  id: '',
+  role,
+  company: '',
+  phone: '',
+  email: '',
+  address: '',
+})
+const emptyBond = (office: string): Bond => ({
+  id: '',
+  number: '',
+  caseNumber: '',
+  status: 'Unissued',
+  category: classes[0],
+  type: '',
+  office: office || offices[0],
+  surety: '',
+  court: '',
+  agent: '',
+  underwriter: '',
+  amount: 0,
+  premium: 0,
+  issued: '',
+  effective: '',
+  anniversary: '',
+  exonerated: '',
+  closed: '',
+  specialNotice: '',
+  principal: '',
+  obligee: '',
+  attorney: '',
+  paralegal: '',
+  subagent: '',
+  flags: [],
+  mailTo: 'Principal',
+  description: '',
+  dayFile: '',
+  suretyPercent: 0,
+  updatedAt: '',
+})
+const nameOf = (b: Bond) => b.number || 'Case ' + b.caseNumber
+const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0])
+    .join('')
+    .toUpperCase()
+const byName = (a: Party, b: Party) => a.name.localeCompare(b.name)
+const canWrite = (ctx: Context) => ctx.data.user.role !== 'Viewer'
+const discard = () => window.confirm('Discard your unsaved changes?')
+function useUnsaved(dirty: boolean) {
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
+}
+
+function Layer({
+  label,
+  children,
+  close,
+  drawer = false,
+}: {
+  label: string
+  children: ReactNode
+  close: () => void
+  drawer?: boolean
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const focus = document.activeElement
+    const old = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    ref.current?.focus()
+    return () => {
+      document.body.style.overflow = old
+      if (focus instanceof HTMLElement) focus.focus({ preventScroll: true })
+    }
+  }, [])
+  return createPortal(
+    <div
+      className={'bs-cover ' + (drawer ? 'bs-rail' : '')}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) close()
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation()
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          close()
+        }
+        if (e.key !== 'Tab') return
+        const elements = [
+          ...(ref.current?.querySelectorAll<HTMLElement>(
+            'button:enabled,input:enabled,textarea:enabled,select:enabled,summary,a[href]',
+          ) || []),
+        ].filter((el) => el.getClientRects().length)
+        const first = elements[0],
+          last = elements[elements.length - 1]
+        if (e.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) {
+          e.preventDefault()
+          last?.focus()
+        }
+        if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault()
+          first?.focus()
+        }
+      }}
+    >
+      <div
+        ref={ref}
+        className={'bs-window ' + (drawer ? 'bs-drawer' : 'bs-popup')}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        tabIndex={-1}
+      >
+        {children}
+      </div>
+    </div>,
+    document.body,
+  )
+}
+function Close({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" className="icon-btn" title="Close" aria-label="Close" onClick={onClick}>
+      <X size={19} />
+    </button>
+  )
+}
+function Section({
+  title,
+  icon,
+  children,
+  action,
+}: {
+  title: string
+  icon?: ReactNode
+  children: ReactNode
+  action?: ReactNode
+}) {
+  return (
+    <section className="bs-section">
+      <div className="bs-strip">
+        <h3>
+          {icon}
+          {title}
+        </h3>
+        {action}
+      </div>
+      {children}
+    </section>
+  )
+}
+function Details({ rows }: { rows: [string, ReactNode][] }) {
+  return (
+    <dl className="bs-defs">
+      {rows.map(([label, value]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>{value || '—'}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+function Empty({ children }: { children: ReactNode }) {
+  return <div className="bs-empty">{children}</div>
+}
+function Choices({ values, current }: { values: string[]; current?: string }) {
+  const list = current && !values.includes(current) ? [current, ...values] : values
+  return (
+    <>
+      {list.map((v) => (
+        <option key={v} value={v}>
+          {v}
+        </option>
+      ))}
+    </>
+  )
+}
+function PartyCard({ party }: { party: Party }) {
+  return (
+    <div className="bs-card">
+      <div className="bs-monogram" aria-hidden="true">
+        {initials(party.name)}
+      </div>
+      <div>
+        <h3>{party.name}</h3>
+        <div className="muted">{[party.role, party.company].filter(Boolean).join(' · ')}</div>
+      </div>
+    </div>
+  )
+}
+function PartyContact({ party }: { party: Party }) {
+  return (
+    <div className="bs-contact">
+      {party.phone && (
+        <span>
+          <Phone />
+          {party.phone}
+        </span>
+      )}
+      {party.email && (
+        <span>
+          <Mail />
+          {party.email}
+        </span>
+      )}
+      {party.address && (
+        <span>
+          <MapPin />
+          {party.address}
+        </span>
+      )}
+    </div>
+  )
+}
+function PartyEditor({
+  ctx,
+  initial,
+  lockRole,
+  onSaved,
+  close,
+}: {
+  ctx: Context
+  initial: Party
+  lockRole: boolean
+  onSaved: (id: string) => void
+  close: () => void
+}) {
+  const [party, setParty] = useState(initial)
+  const firmList = useId()
+  const [busy, setBusy] = useState(false)
+  const dirty = JSON.stringify(party) !== JSON.stringify(initial)
+  useUnsaved(dirty)
+  const cancel = () => {
+    if (!busy && (!dirty || discard())) close()
+  }
+  const title = initial.id ? 'Edit party' : 'Add party'
+  async function save(e: FormEvent) {
+    e.preventDefault()
+    if (busy) return
+    setBusy(true)
+    try {
+      const id = await ctx.save('party', party, initial.id ? 'Party updated' : 'Party added')
+      if (id) onSaved(id)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Layer label={title} close={cancel}>
+      <form onSubmit={save} className="bs-form">
+        <div className="bs-top">
+          <h2>{title}</h2>
+          <Close onClick={cancel} />
+        </div>
+        <div className="bs-pad">
+          <div className="bs-grid">
+            <label className="field bs-wide">
+              Name *
+              <input
+                value={party.name}
+                required
+                maxLength={160}
+                onChange={(e) => setParty({ ...party, name: e.target.value })}
+                placeholder="Person or business name"
+              />
+            </label>
+            <label className="field">
+              Role *
+              <select
+                value={party.role}
+                disabled={lockRole}
+                onChange={(e) => setParty({ ...party, role: e.target.value })}
+              >
+                <Choices values={roles} />
+              </select>
+            </label>
+            <label className="field">
+              Company or law firm
+              <input
+                list={firmList}
+                value={party.company}
+                maxLength={160}
+                onChange={(e) => setParty({ ...party, company: e.target.value })}
+              />
+              <datalist id={firmList}>
+                {ctx.data.parties
+                  .filter((p) => p.role === 'Law firm' && p.id !== party.id)
+                  .map((p) => (
+                    <option key={p.id} value={p.name} />
+                  ))}
+              </datalist>
+            </label>
+            <label className="field">
+              Phone
+              <input
+                value={party.phone}
+                type="tel"
+                maxLength={40}
+                onChange={(e) => setParty({ ...party, phone: e.target.value })}
+              />
+            </label>
+            <label className="field">
+              Email
+              <input
+                value={party.email}
+                type="email"
+                maxLength={250}
+                onChange={(e) => setParty({ ...party, email: e.target.value })}
+              />
+            </label>
+            <label className="field bs-wide">
+              Address
+              <textarea
+                rows={2}
+                value={party.address}
+                maxLength={500}
+                onChange={(e) => setParty({ ...party, address: e.target.value })}
+              />
+            </label>
+          </div>
+          {initial.id && lockRole && (
+            <p className="muted">This contact is linked to bonds. Changes apply to all linked records.</p>
+          )}
+          {initial.role === 'Law firm' && party.name !== initial.name && initial.id && (
+            <p className="muted">
+              The directory matches firm names to the company field on attorneys and paralegals. Renaming a
+              firm will change those matches.
+            </p>
+          )}
+        </div>
+        <div className="bs-foot">
+          <button type="button" className="btn" onClick={cancel}>
+            Cancel
+          </button>
+          <button type="submit" disabled={busy || !dirty || !party.name.trim()} className="btn primary">
+            {busy ? 'Saving…' : 'Save party'}
+          </button>
+        </div>
+      </form>
+    </Layer>
+  )
+}
+
+export function Parties(ctx: Context) {
+  const { data, office, openBond, log } = ctx
+  const [q, setQuery] = useState('')
+  const [role, setRole] = useState('')
+  const [page, setPage] = useState(0)
+  const [selected, setSelected] = useState('')
+  const [edit, setEdit] = useState<Party | null>(null)
+  const associates = useMemo(() => {
+    const groups = new Map<string, Party[]>()
+    for (const p of data.parties) {
+      if (!p.company || !['Attorney', 'Paralegal'].includes(p.role)) continue
+      const firm = p.company.trim().toLowerCase()
+      if (!groups.has(firm)) groups.set(firm, [])
+      groups.get(firm)?.push(p)
+    }
+    return groups
+  }, [data.parties])
+  const byParty = useMemo(() => {
+    const map = new Map<string, Bond[]>()
+    for (const b of data.bonds) {
+      for (const [field] of links) {
+        const id = b[field]
+        if (!id) continue
+        if (!map.has(id)) map.set(id, [])
+        map.get(id)?.push(b)
+      }
+    }
+    for (const p of data.parties) {
+      if (p.role !== 'Law firm') continue
+      const people = associates.get(p.name.trim().toLowerCase()) || []
+      map.set(p.id, [...new Set(people.flatMap((person) => map.get(person.id) || []))])
+    }
+    return map
+  }, [data.bonds, data.parties, associates])
+  const filtered = useMemo(() => {
+    const term = q.trim().toLowerCase()
+    const phone = term.replace(/\D/g, '')
+    return data.parties
+      .filter((p) => {
+        if (role && p.role !== role) return false
+        if (office && !byParty.get(p.id)?.some((b) => b.office === office)) return false
+        return (
+          [p.name, p.company, p.address, p.email, p.phone].some((s) => s.toLowerCase().includes(term)) ||
+          (!!phone && !/[a-z]/i.test(term) && p.phone.replace(/\D/g, '').includes(phone))
+        )
+      })
+      .sort(byName)
+  }, [data.parties, role, office, q, byParty])
+  const pages = Math.ceil(filtered.length / 20)
+  const index = Math.max(0, Math.min(pages - 1, page))
+  const rows = filtered.slice(index * 20, (index + 1) * 20)
+  const selectedParty = data.parties.find((p) => p.id === selected)
+  const related = byParty.get(selected) || []
+  const firmContacts =
+    selectedParty?.role === 'Law firm' ? associates.get(selectedParty.name.trim().toLowerCase()) : undefined
+  useEffect(() => {
+    setPage(0)
+  }, [office])
+  function startEdit(p: Party) {
+    setEdit(p)
+    void log(p.id ? 'Opened party editor' : 'Started party', p.id ? p.name : p.role)
+  }
+  function selectParty(p: Party) {
+    setSelected(p.id)
+    void log('Viewed party', p.name)
+  }
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1>Bond parties</h1>
+          <div className="muted">
+            {filtered.length.toLocaleString()} {filtered.length === 1 ? 'contact' : 'contacts'} ·{' '}
+            {office || 'All offices'}
+          </div>
+        </div>
+        {canWrite(ctx) && (
+          <button className="btn primary" onClick={() => startEdit(emptyParty(role || 'Principal'))}>
+            <UserPlus size={17} /> Add party
+          </button>
+        )}
+      </div>
+      <section className="panel bs-directory">
+        <div className="bs-toolbar">
+          <label className="bs-search">
+            <Search size={17} />
+            <input
+              value={q}
+              type="search"
+              aria-label="Search parties"
+              placeholder="Search name, firm, email or phone"
+              onChange={(e) => {
+                setQuery(e.target.value)
+                setPage(0)
+              }}
+              onBlur={() => {
+                if (q.trim()) void log('Searched parties', filtered.length + ' results')
+              }}
+            />
+          </label>
+          <select
+            value={role}
+            aria-label="Party role"
+            onChange={(e) => {
+              setRole(e.target.value)
+              setPage(0)
+              void log('Filtered parties', e.target.value || 'All roles')
+            }}
+          >
+            <option value="">All roles</option>
+            <Choices values={roles} />
+          </select>
+        </div>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Role</th>
+                <th>Company / firm</th>
+                <th>Phone</th>
+                <th>Email</th>
+                <th>Bonds</th>
+                <th aria-label="View" />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((p) => {
+                const count = byParty.get(p.id)?.length || 0
+                return (
+                  <tr key={p.id} onClick={() => selectParty(p)}>
+                    <td>
+                      <button className="bs-person">
+                        <span className="bs-monogram">{initials(p.name)}</span>
+                        {p.name}
+                      </button>
+                    </td>
+                    <td>
+                      <span className="badge">{p.role}</span>
+                    </td>
+                    <td>{p.company || '—'}</td>
+                    <td>{p.phone || '—'}</td>
+                    <td>{p.email || '—'}</td>
+                    <td>{count}</td>
+                    <td>
+                      <ChevronRight size={16} className="muted" />
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+        {!filtered.length && (
+          <Empty>
+            No parties match your search.{office && ' Choose all offices to include unassigned contacts.'}
+          </Empty>
+        )}
+        <div className="bs-pager">
+          <span>
+            {filtered.length
+              ? index * 20 + 1 + '–' + (index * 20 + rows.length) + ' of ' + filtered.length.toLocaleString()
+              : '0 results'}
+          </span>
+          <button
+            className="icon-btn"
+            disabled={!index}
+            aria-label="Previous page"
+            onClick={() => {
+              setPage(index - 1)
+              void log('Viewed parties', 'Page ' + index)
+            }}
+          >
+            <ChevronLeft size={17} />
+          </button>
+          <button
+            className="icon-btn"
+            disabled={index + 1 >= pages}
+            aria-label="Next page"
+            onClick={() => {
+              setPage(index + 1)
+              void log('Viewed parties', 'Page ' + (index + 2))
+            }}
+          >
+            <ChevronRight size={17} />
+          </button>
+        </div>
+      </section>
+      {selectedParty && !edit && (
+        <Layer label="Party details" close={() => setSelected('')}>
+          <div className="bs-top">
+            <h2>Party details</h2>
+            <Close onClick={() => setSelected('')} />
+          </div>
+          <div className="bs-pad">
+            <PartyCard party={selectedParty} />
+            <PartyContact party={selectedParty} />
+            {firmContacts && (
+              <Section title="Contacts with this firm name" icon={<Building2 />}>
+                {firmContacts.map((p) => (
+                  <button key={p.id} className="bs-list-button" onClick={() => selectParty(p)}>
+                    <div>
+                      <strong>{p.name}</strong>
+                      <span>
+                        {p.role} · {p.email || p.phone}
+                      </span>
+                    </div>
+                    <ChevronRight size={16} />
+                  </button>
+                ))}
+              </Section>
+            )}
+            <Section
+              title={
+                (selectedParty.role === 'Law firm' ? 'Bonds by firm name' : 'Linked bonds') +
+                ' (' +
+                related.length +
+                ')'
+              }
+              icon={<ShieldCheck />}
+            >
+              {!related.length && <Empty>This party is not linked to a bond.</Empty>}
+              {related.map((b) => (
+                <button
+                  key={b.id}
+                  className="bs-list-button"
+                  onClick={() => {
+                    setSelected('')
+                    openBond(b.id)
+                  }}
+                >
+                  <div>
+                    <strong>{nameOf(b)}</strong>
+                    <span>
+                      {b.type} · {b.office}
+                    </span>
+                  </div>
+                  <span className="badge">{b.status}</span>
+                  <ArrowUpRight size={16} />
+                </button>
+              ))}
+            </Section>
+          </div>
+          {canWrite(ctx) && (
+            <div className="bs-foot">
+              <button className="btn primary" onClick={() => startEdit(selectedParty)}>
+                <Pencil size={15} /> Edit party
+              </button>
+            </div>
+          )}
+        </Layer>
+      )}
+      {edit && (
+        <PartyEditor
+          ctx={ctx}
+          initial={edit}
+          lockRole={edit.role !== 'Law firm' && !!byParty.get(edit.id)?.length}
+          onSaved={(id) => {
+            setEdit(null)
+            setSelected(id)
+          }}
+          close={() => setEdit(null)}
+        />
+      )}
+    </>
+  )
+}
+
+function PartyPicker({
+  id,
+  parties,
+  role,
+  value,
+  onChange,
+}: {
+  id: string
+  parties: Party[]
+  role: string
+  value: string
+  onChange: (id: string) => void
+}) {
+  const [query, setQuery] = useState<string | null>(null)
+  const [index, setIndex] = useState(0)
+  const input = useRef<HTMLInputElement>(null)
+  const selected = parties.find((p) => p.id === value)
+  const term = query?.trim().toLowerCase() || ''
+  const matches = parties.filter(
+    (p) =>
+      p.role === role &&
+      (!term || [p.name, p.email, p.company, p.phone, p.address].join(' ').toLowerCase().includes(term)),
+  )
+  const options = matches.slice(0, 50)
+  const active = query !== null
+  const choose = (id: string) => {
+    onChange(id)
+    setQuery(null)
+    input.current?.blur()
+  }
+  function move(delta: number) {
+    const next = Math.max(0, Math.min(index + delta, options.length - 1))
+    setIndex(next)
+    document.getElementById(id + '-' + next)?.scrollIntoView({ block: 'nearest' })
+  }
+  return (
+    <div className="bs-picker">
+      <input
+        ref={input}
+        id={id}
+        role="combobox"
+        required={role === 'Principal'}
+        aria-expanded={active}
+        aria-controls={id + '-list'}
+        aria-autocomplete="list"
+        autoComplete="off"
+        aria-activedescendant={active && options[index] ? id + '-' + index : undefined}
+        value={query ?? selected?.name ?? ''}
+        placeholder={'Find ' + role.toLowerCase()}
+        onFocus={() => {
+          setQuery('')
+          setIndex(0)
+        }}
+        onBlur={() => setQuery(null)}
+        onChange={(e) => {
+          setQuery(e.target.value)
+          setIndex(0)
+        }}
+        onKeyDown={(e) => {
+          if (!active) return
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            input.current?.blur()
+          }
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault()
+            move(e.key === 'ArrowDown' ? 1 : -1)
+          }
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            if (options[index]) choose(options[index].id)
+          }
+        }}
+      />
+      {selected && !active && (
+        <button type="button" className="icon-btn" aria-label={'Clear ' + role} onClick={() => choose('')}>
+          <X size={14} />
+        </button>
+      )}
+      {active && (
+        <div id={id + '-list'} role="listbox" aria-label={role + ' matches'} className="bs-results">
+          {options.map((p, i) => (
+            <div
+              role="option"
+              key={p.id}
+              id={id + '-' + i}
+              aria-selected={i === index}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => choose(p.id)}
+            >
+              <strong>{p.name}</strong>
+              <small>{[p.company, p.email || p.phone || p.address].filter(Boolean).join(' · ')}</small>
+            </div>
+          ))}
+          {!matches.length && <p>No matches. Use + to add a contact.</p>}
+          {matches.length > options.length && <p>Showing 50 of {matches.length}. Type to narrow the list.</p>}
+        </div>
+      )}
+    </div>
+  )
+}
+function BondEditor({
+  ctx,
+  initial,
+  duplicate,
+  close,
+  onSaved,
+}: {
+  ctx: Context
+  initial: Bond
+  duplicate: boolean
+  close: () => void
+  onSaved: (id: string) => void
+}) {
+  const [b, setBond] = useState(initial)
+  const [newContact, setNewContact] = useState<LinkField | null>(null)
+  const [busy, setBusy] = useState(false)
+  const dirty = JSON.stringify(b) !== JSON.stringify(initial)
+  const refs = ctx.data.references
+  const id = useId()
+  useUnsaved(dirty)
+  const cancel = () => {
+    if (!busy && (!dirty || discard())) {
+      void ctx.log('Cancelled bond form', nameOf(initial), initial.id)
+      close()
+    }
+  }
+  const title = duplicate ? 'Duplicate bond' : b.id ? 'Edit bond' : 'New bond'
+  async function save(e: FormEvent) {
+    e.preventDefault()
+    if (busy) return
+    setBusy(true)
+    try {
+      const result = await ctx.save('bond', b, b.id ? 'Bond updated' : 'Bond created')
+      if (result) onSaved(result)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const parties = useMemo(() => [...ctx.data.parties].sort(byName), [ctx.data.parties])
+  const types = refs.filter((r) => r.kind === 'Bond type' && r.category === b.category)
+  const term = types.find((r) => r.name === b.type)?.term
+  const statusOptions = statuses.filter((s) => initial.status !== 'Unissued' || s !== 'Open')
+  const dates = [
+    ['effective', 'Hearing / effective'],
+    ['anniversary', 'Anniversary'],
+    ['issued', 'Issued'],
+    ['specialNotice', 'Special notice'],
+    ['exonerated', 'Exoneration'],
+    ['closed', 'Closed in system'],
+  ] as const
+  return (
+    <Layer label={title} close={cancel} drawer>
+      <form className="bs-form" onSubmit={save}>
+        <div className="bs-top">
+          <div>
+            <h2>{title}</h2>
+            <div className="muted">{initial.id ? nameOf(initial) + ' · ' : ''}* Required fields</div>
+          </div>
+          <Close onClick={cancel} />
+        </div>
+        <div className="bs-pad">
+          {duplicate && (
+            <div className="bs-info">
+              The copy starts with blank numbers and dates. Notes, files and ledger entries stay with the
+              original bond.
+            </div>
+          )}
+          <Section title="Bond information" icon={<ShieldCheck />}>
+            <div className="bs-grid">
+              <label className="field">
+                Bond number{b.status !== 'Unissued' ? ' *' : ''}
+                <input
+                  value={b.number}
+                  required={b.status !== 'Unissued'}
+                  maxLength={80}
+                  onChange={(e) => setBond({ ...b, number: e.target.value })}
+                  placeholder="Assign before issue"
+                />
+              </label>
+              <label className="field">
+                Case number *
+                <input
+                  value={b.caseNumber}
+                  required
+                  maxLength={100}
+                  onChange={(e) => setBond({ ...b, caseNumber: e.target.value })}
+                />
+              </label>
+              <label className="field">
+                Office *
+                <select value={b.office} required onChange={(e) => setBond({ ...b, office: e.target.value })}>
+                  <Choices values={offices} />
+                </select>
+              </label>
+              <label className="field">
+                Status *
+                <select value={b.status} required onChange={(e) => setBond({ ...b, status: e.target.value })}>
+                  <Choices values={statusOptions} />
+                </select>
+              </label>
+              <label className="field">
+                Bond class *
+                <select
+                  value={b.category}
+                  required
+                  onChange={(e) => setBond({ ...b, category: e.target.value, type: '' })}
+                >
+                  <Choices values={classes} />
+                </select>
+              </label>
+              <label className="field">
+                Bond type *
+                <input
+                  required
+                  list={id + 'type'}
+                  placeholder="Select or enter type"
+                  value={b.type}
+                  maxLength={200}
+                  onChange={(e) => setBond({ ...b, type: e.target.value })}
+                />
+                <datalist id={id + 'type'}>
+                  {types.map((t) => (
+                    <option key={t.id} value={t.name}>
+                      {t.term ? t.term + ' yr' : 'Single term'}
+                    </option>
+                  ))}
+                </datalist>
+              </label>
+              {(
+                [
+                  ['surety', 'Surety'],
+                  ['court', 'Court'],
+                ] as const
+              ).map(([field, kind]) => (
+                <label className="field" key={field}>
+                  {kind}
+                  <input
+                    list={id + field}
+                    value={b[field]}
+                    maxLength={200}
+                    onChange={(e) => setBond({ ...b, [field]: e.target.value })}
+                  />
+                  <datalist id={id + field}>
+                    {refs
+                      .filter((r) => r.kind === kind)
+                      .map((r) => (
+                        <option key={r.id} value={r.name} />
+                      ))}
+                  </datalist>
+                </label>
+              ))}
+              <label className="field">
+                Agent
+                <input
+                  value={b.agent}
+                  maxLength={120}
+                  onChange={(e) => setBond({ ...b, agent: e.target.value })}
+                />
+              </label>
+              <label className="field">
+                Underwriter
+                <input
+                  value={b.underwriter}
+                  maxLength={120}
+                  onChange={(e) => setBond({ ...b, underwriter: e.target.value })}
+                />
+              </label>
+            </div>
+            <div className="bs-flags">
+              {[...new Set([...flags, ...b.flags])].map((f) => (
+                <label key={f}>
+                  <input
+                    type="checkbox"
+                    checked={b.flags.includes(f)}
+                    onChange={(e) =>
+                      setBond({
+                        ...b,
+                        flags: e.target.checked ? [...b.flags, f] : b.flags.filter((x) => x !== f),
+                      })
+                    }
+                  />{' '}
+                  {f}
+                </label>
+              ))}
+            </div>
+          </Section>
+          <Section title="Bond parties" icon={<Users />}>
+            <div className="bs-grid">
+              {links.map(([field, role]) => (
+                <div key={field} className="field">
+                  <label htmlFor={id + field}>
+                    {role}
+                    {field === 'principal' ? ' *' : ''}
+                  </label>
+                  <div className="bs-inline">
+                    <PartyPicker
+                      id={id + field}
+                      parties={parties}
+                      role={role}
+                      value={b[field]}
+                      onChange={(value) => setBond({ ...b, [field]: value })}
+                    />
+                    <button
+                      type="button"
+                      className="btn"
+                      title={'Add ' + role.toLowerCase()}
+                      aria-label={'Add ' + role.toLowerCase()}
+                      onClick={() => {
+                        setNewContact(field)
+                        void ctx.log('Started party', role, b.id)
+                      }}
+                    >
+                      <Plus size={16} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+              <label className="field">
+                Mail invoices to
+                <select value={b.mailTo} onChange={(e) => setBond({ ...b, mailTo: e.target.value })}>
+                  <Choices values={recipients} current={b.mailTo} />
+                </select>
+              </label>
+            </div>
+          </Section>
+          <Section title="Financial information" icon={<DollarSign />}>
+            <div className="bs-grid">
+              {(
+                [
+                  ['amount', 'Bond amount ($)'],
+                  ['premium', 'Premium ($)'],
+                  ['suretyPercent', 'Surety (%)'],
+                ] as const
+              ).map(([field, label]) => (
+                <label key={field} className="field">
+                  {label}
+                  <input
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    max={field === 'suretyPercent' ? 100 : undefined}
+                    step="0.01"
+                    defaultValue={b[field] || ''}
+                    placeholder="0.00"
+                    onChange={(e) => setBond({ ...b, [field]: Number(e.target.value) })}
+                  />
+                </label>
+              ))}
+              <label className="field">
+                Day file
+                <input
+                  value={b.dayFile}
+                  maxLength={100}
+                  onChange={(e) => setBond({ ...b, dayFile: e.target.value })}
+                />
+              </label>
+              <label className="field bs-wide">
+                Invoice description
+                <textarea
+                  rows={2}
+                  value={b.description}
+                  maxLength={1000}
+                  onChange={(e) => setBond({ ...b, description: e.target.value })}
+                />
+              </label>
+            </div>
+          </Section>
+          <Section title="Important dates" icon={<CalendarDays />}>
+            <div className="bs-grid">
+              {dates.map(([field, label]) => (
+                <label className="field" key={field}>
+                  {label}
+                  <input
+                    type="date"
+                    value={b[field]}
+                    onChange={(e) => setBond({ ...b, [field]: e.target.value })}
+                  />
+                </label>
+              ))}
+            </div>
+            {!!term && !!b.effective && (
+              <button
+                className="bs-link"
+                type="button"
+                onClick={() => setBond({ ...b, anniversary: addYears(b.effective, term) })}
+              >
+                Use {term}-year anniversary · {date(addYears(b.effective, term))}
+              </button>
+            )}
+          </Section>
+        </div>
+        <div className="bs-foot">
+          {b.status === 'Unissued' && <small>Issue from the saved record.</small>}
+          <button type="button" className="btn" onClick={cancel}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={busy || (!dirty && !!b.id)} type="submit">
+            {busy ? 'Saving…' : b.id ? 'Save changes' : 'Create bond'}
+          </button>
+        </div>
+      </form>
+      {newContact && (
+        <PartyEditor
+          initial={emptyParty(links.find(([field]) => field === newContact)![1])}
+          ctx={ctx}
+          lockRole
+          close={() => setNewContact(null)}
+          onSaved={(partyId) => {
+            setBond({ ...b, [newContact]: partyId })
+            setNewContact(null)
+          }}
+        />
+      )}
+    </Layer>
+  )
+}
+function Lifecycle({
+  ctx,
+  b,
+  close,
+  saved,
+}: {
+  ctx: Context
+  b: Bond
+  close: () => void
+  saved: () => void
+}) {
+  const renew = b.status === 'Open'
+  const noInvoice = b.flags.includes('No invoice')
+  const term =
+    ctx.data.references.find((r) => r.kind === 'Bond type' && r.name === b.type && r.category === b.category)
+      ?.term || 1
+  const title = renew ? 'Renew bond' : 'Issue bond'
+  const [busy, setBusy] = useState(false)
+  const start = renew ? addYears(b.anniversary || today(), term) : today()
+  const [when, setWhen] = useState(start)
+  const [premium, setPremium] = useState(b.premium)
+  const dirty = when !== start || premium !== b.premium
+  useUnsaved(dirty)
+  const cancel = () => {
+    if (!busy && (!dirty || discard())) close()
+  }
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    if (busy) return
+    const { id, updatedAt } = b
+    const payload = renew ? { id, updatedAt, anniversary: when, premium } : { id, updatedAt, issued: when }
+    setBusy(true)
+    try {
+      const result = await ctx.save(
+        renew ? 'renew' : 'issue',
+        payload,
+        renew ? 'Bond renewed' : 'Bond issued',
+      )
+      if (result) saved()
+    } finally {
+      setBusy(false)
+    }
+  }
+  const blocked = !b.number || (!renew && !noInvoice && !b.premium)
+  return (
+    <Layer label={title} close={cancel}>
+      <form className="bs-form" onSubmit={submit}>
+        <div className="bs-top">
+          <h2>{title}</h2>
+          <Close onClick={cancel} />
+        </div>
+        <div className="bs-pad">
+          <Details
+            rows={[
+              ['Bond', nameOf(b)],
+              [renew ? 'Current anniversary' : 'Premium', renew ? date(b.anniversary) : money(b.premium)],
+            ]}
+          />
+          {blocked ? (
+            <div className="bs-info">
+              Edit this record to add {!b.number ? 'a bond number' : 'a premium'} before continuing.
+            </div>
+          ) : (
+            <>
+              <div className="bs-grid">
+                <label className="field">
+                  {renew ? 'New anniversary' : 'Issue date'}
+                  <input required type="date" value={when} onChange={(e) => setWhen(e.target.value)} />
+                </label>
+                {renew && (
+                  <label className="field">
+                    Renewal premium ($)
+                    <input
+                      required
+                      type="number"
+                      min={noInvoice ? 0 : 0.01}
+                      step="0.01"
+                      inputMode="decimal"
+                      defaultValue={premium}
+                      onChange={(e) => setPremium(Number(e.target.value))}
+                    />
+                  </label>
+                )}
+              </div>
+              {renew && b.anniversary && when <= b.anniversary && (
+                <p className="bs-error">Choose a date after the current anniversary.</p>
+              )}
+              <div className="bs-info">
+                {noInvoice
+                  ? 'This bond is marked “No invoice”. No invoice will be created.'
+                  : 'This creates a ' + money(premium) + ' draft invoice for review. Nothing will be sent.'}
+              </div>
+            </>
+          )}
+        </div>
+        <div className="bs-foot">
+          <button className="btn" type="button" onClick={cancel}>
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="btn primary"
+            disabled={busy || blocked || (renew && when <= b.anniversary)}
+          >
+            {busy ? 'Saving…' : title}
+          </button>
+        </div>
+      </form>
+    </Layer>
+  )
+}
+
+function NoteEditor({ ctx, initial, close }: { ctx: Context; initial: Note; close: () => void }) {
+  const [note, setNote] = useState(initial)
+  const [busy, setBusy] = useState(false)
+  const title = initial.id ? 'Edit note' : 'Add note'
+  const dirty = JSON.stringify(initial) !== JSON.stringify(note)
+  useUnsaved(dirty)
+  const cancel = () => {
+    if (!busy && (!dirty || discard())) close()
+  }
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    if (busy) return
+    setBusy(true)
+    try {
+      const id = await ctx.save('note', note, initial.id ? 'Note updated' : 'Note added')
+      if (id) close()
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Layer label={title} close={cancel}>
+      <form onSubmit={submit} className="bs-form">
+        <div className="bs-top">
+          <h2>{title}</h2>
+          <Close onClick={cancel} />
+        </div>
+        <div className="bs-pad">
+          <label className="field">
+            Note
+            <textarea
+              required
+              maxLength={20000}
+              rows={6}
+              placeholder="Record a conversation or follow-up…"
+              value={note.text}
+              onChange={(e) => setNote({ ...note, text: e.target.value })}
+            />
+          </label>
+          <div className="bs-grid">
+            <label className="field">
+              Tag
+              <select value={note.tag} onChange={(e) => setNote({ ...note, tag: e.target.value })}>
+                <option value="">General</option>
+                <Choices values={tags} current={note.tag} />
+              </select>
+            </label>
+            <div className="bs-flags">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={note.pinned}
+                  onChange={(e) => setNote({ ...note, pinned: e.target.checked })}
+                />{' '}
+                Pin to top
+              </label>
+            </div>
+          </div>
+        </div>
+        <div className="bs-foot">
+          <button className="btn" type="button" onClick={cancel}>
+            Cancel
+          </button>
+          <button type="submit" className="btn primary" disabled={busy || !dirty || !note.text.trim()}>
+            {busy ? 'Saving…' : 'Save note'}
+          </button>
+        </div>
+      </form>
+    </Layer>
+  )
+}
+
+function HistoryList({ bondId, ctx }: { bondId: string; ctx: Context }) {
+  const [events, setEvents] = useState<Audit[] | null>(null)
+  const [error, setError] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const [limit, setLimit] = useState(40)
+  const renewals = ctx.data.renewals
+    .filter((r) => r.bondId === bondId)
+    .sort((a, b) => b.date.localeCompare(a.date))
+  useEffect(() => {
+    const controller = new AbortController()
+    setError(false)
+    fetch('/api/audit?bondId=' + encodeURIComponent(bondId), { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then(setEvents)
+      .catch(() => {
+        if (!controller.signal.aborted) setError(true)
+      })
+    return () => controller.abort()
+  }, [bondId, revision])
+  const value = (v: unknown) => {
+    if (v === null || v === '' || v === undefined) return '—'
+    return typeof v === 'object' ? JSON.stringify(v) : String(v)
+  }
+  return (
+    <>
+      {!!renewals.length && (
+        <Section title="Renewals" icon={<CalendarDays />}>
+          {renewals.map((r) => (
+            <div key={r.id} className="bs-transaction">
+              <div>
+                <strong>{date(r.date)}</strong>
+                <small>New anniversary · {date(r.anniversary)}</small>
+              </div>
+              <strong>{money(r.premium)}</strong>
+            </div>
+          ))}
+        </Section>
+      )}
+      <Section
+        title="Record history"
+        icon={<History />}
+        action={
+          <button className="icon-btn" aria-label="Refresh history" onClick={() => setRevision((n) => n + 1)}>
+            <RefreshCw size={16} />
+          </button>
+        }
+      >
+        {error ? (
+          <p role="alert" className="bs-error">
+            Could not load history. Refresh to try again.
+          </p>
+        ) : events === null ? (
+          <Empty>Loading history…</Empty>
+        ) : !events.length ? (
+          <Empty>No activity on this bond yet.</Empty>
+        ) : (
+          events.slice(0, limit).map((a) => {
+            const changes = Object.entries(a.changes)
+            return (
+              <article key={a.id} className="bs-event">
+                <span className="bs-monogram">{initials(a.actor)}</span>
+                <div>
+                  <strong>{a.action}</strong> <span className="muted">{a.target}</span>
+                  <small>
+                    {a.actor} · {stamp(a.at)}
+                  </small>
+                  {!!changes.length && (
+                    <details
+                      onToggle={(e) => {
+                        if (e.currentTarget.open)
+                          void ctx.log('Viewed change details', 'Event ' + a.id, bondId)
+                      }}
+                    >
+                      <summary>
+                        {changes.length} {changes.length === 1 ? 'change' : 'changes'}
+                      </summary>
+                      {changes.map(([field, [before, after]]) => (
+                        <div className="bs-change" key={field}>
+                          <strong>{field}</strong>
+                          <span>{value(before)}</span>
+                          <ArrowRight size={13} />
+                          <span>{value(after)}</span>
+                        </div>
+                      ))}
+                    </details>
+                  )}
+                </div>
+              </article>
+            )
+          })
+        )}
+        {events && limit < events.length && (
+          <button className="bs-link" onClick={() => setLimit((n) => n + 40)}>
+            Show more
+          </button>
+        )}
+      </Section>
+    </>
+  )
+}
+
+function AttachmentList({ ctx, bondId }: { ctx: Context; bondId: string }) {
+  const fileInput = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const files = ctx.data.documents.filter((d) => d.bondId === bondId).sort((a, b) => b.at.localeCompare(a.at))
+  async function upload(file: File) {
+    setError('')
+    if (!file.size || file.size > 32 * 1024 * 1024) {
+      setError('Choose a nonempty file up to 32 MiB.')
+      void ctx.log('Rejected file size', file.name, bondId)
+      return
+    }
+    setBusy(true)
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result).split(',')[1])
+        reader.onerror = () => reject(reader.error)
+        reader.readAsDataURL(file)
+      })
+      await ctx.save('document', { bondId, name: file.name, base64 }, 'File uploaded')
+    } catch {
+      setError('Could not upload that file. Try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Section
+      title="Scanned files"
+      icon={<Paperclip />}
+      action={
+        canWrite(ctx) && (
+          <button className="btn small" onClick={() => fileInput.current?.click()} disabled={busy}>
+            <Upload size={15} />
+            {busy ? 'Uploading…' : 'Upload file'}
+          </button>
+        )
+      }
+    >
+      <input
+        type="file"
+        hidden
+        ref={fileInput}
+        aria-label="Choose file"
+        onChange={(e) => {
+          const file = e.target.files?.[0]
+          if (file) void upload(file)
+          e.target.value = ''
+        }}
+      />
+      <p className="muted">
+        Files are encrypted and linked to this bond. {ctx.data.demo ? 'Use sample files only.' : ''}
+      </p>
+      {error && (
+        <p className="bs-error" role="alert">
+          {error}
+        </p>
+      )}
+      {!files.length && (
+        <Empty>No files attached.{canWrite(ctx) ? ' Upload a file up to 32 MiB.' : ''}</Empty>
+      )}
+      {files.map((file) => (
+        <a
+          key={file.id}
+          className="bs-list-button"
+          download={file.name}
+          href={'/api/documents/' + encodeURIComponent(file.id)}
+        >
+          <FileText size={19} />
+          <div>
+            <strong>{file.name}</strong>
+            <span>
+              {Math.max(1, Math.round(file.size / 1024))} KiB · {file.author} · {stamp(file.at)}
+            </span>
+          </div>
+          <Download size={16} />
+        </a>
+      ))}
+    </Section>
+  )
+}
+type PanelProps = Context & { id: string; close: () => void; billing: (bondId: string) => void }
+export function BondPanel(props: PanelProps) {
+  const { data, id, office, close, openBond, log } = props
+  const bond = data.bonds.find((b) => b.id === id)
+  const [editor, setEditor] = useState<Bond | null>(() =>
+    id === 'new' && canWrite(props) ? emptyBond(office) : null,
+  )
+  const opened = useRef('')
+  useEffect(() => {
+    if (opened.current === id) return
+    opened.current = id
+    if (bond) void log('Viewed bond', nameOf(bond), bond.id)
+    else if (id === 'new') void log('Started bond', office || 'All offices')
+  }, [id, bond, office, log])
+  if (editor)
+    return (
+      <BondEditor
+        ctx={props}
+        initial={editor}
+        duplicate={!!bond && !editor.id}
+        close={() => (bond ? setEditor(null) : close())}
+        onSaved={(result) => {
+          setEditor(null)
+          if (result !== id) openBond(result)
+        }}
+      />
+    )
+  if (!bond)
+    return (
+      <Layer label="Bond unavailable" drawer close={close}>
+        <div className="bs-top">
+          <h2>Bond unavailable</h2>
+          <Close onClick={close} />
+        </div>
+      </Layer>
+    )
+  return (
+    <BondDetails
+      ctx={props}
+      b={bond}
+      edit={(duplicate) => {
+        void log(duplicate ? 'Started duplicate' : 'Opened bond editor', nameOf(bond), bond.id)
+        setEditor(
+          duplicate
+            ? {
+                ...bond,
+                id: '',
+                updatedAt: '',
+                status: 'Unissued',
+                number: '',
+                caseNumber: '',
+                issued: '',
+                effective: '',
+                anniversary: '',
+                exonerated: '',
+                closed: '',
+                specialNotice: '',
+                dayFile: '',
+              }
+            : bond,
+        )
+      }}
+    />
+  )
+}
+
+function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplicate: boolean) => void }) {
+  const { data, billing, close, log } = ctx
+  const [tab, setTab] = useState<Tab>('Overview')
+  const [flow, setFlow] = useState<Bond | null>(null)
+  const [note, setNote] = useState<Note | null>(null)
+  const [contact, setContact] = useState<Party | null>(null)
+  const [copy, setCopy] = useState('')
+  const [pinning, setPinning] = useState(false)
+  const members = links.map(([field, role]) => ({ role, p: data.parties.find((p) => p.id === b[field]) }))
+  const notes = data.notes
+    .filter((n) => n.bondId === b.id)
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.at.localeCompare(a.at))
+  const invoices = data.invoices
+    .filter((i) => i.bondId === b.id)
+    .sort((a, b) => b.issued.localeCompare(a.issued))
+  const bills = invoices.map((i) => {
+    const entries = data.entries.filter((e) => e.invoiceId === i.id)
+    const total = entries.reduce(
+      (n, e) => n + (e.kind === 'Adjustment' ? 1 : -1) * Math.round(e.amount * 100),
+      Math.round(i.amount * 100),
+    )
+    return { invoice: i, entries, balance: i.status === 'Posted' ? total : 0 }
+  })
+  const outstanding = bills.reduce((n, bill) => n + bill.balance, 0)
+  const future = bills.filter((bill) => bill.invoice.due > today()).reduce((n, bill) => n + bill.balance, 0)
+  const canEdit = canWrite(ctx)
+  const show = (t: Tab) => {
+    setTab(t)
+    void log('Viewed bond ' + t.toLowerCase(), nameOf(b), b.id)
+  }
+  async function copyNumber() {
+    try {
+      await navigator.clipboard.writeText(b.number || b.caseNumber)
+      setCopy('Copied')
+      void log('Copied ' + (b.number ? 'bond' : 'case') + ' number', nameOf(b), b.id)
+    } catch {
+      setCopy('Copy unavailable')
+    }
+    setTimeout(() => setCopy(''), 1800)
+  }
+  async function pinNote(n: Note) {
+    if (pinning) return
+    setPinning(true)
+    try {
+      await ctx.save('note', { ...n, pinned: !n.pinned }, n.pinned ? 'Note unpinned' : 'Note pinned')
+    } finally {
+      setPinning(false)
+    }
+  }
+  const viewLedger = () => {
+    void log('Opened bond invoices', nameOf(b), b.id)
+    billing(b.id)
+  }
+  const noteList = (
+    <Section
+      title="Notes"
+      icon={<NotebookPen />}
+      action={
+        canEdit && (
+          <button
+            className="btn small"
+            onClick={() => {
+              void log('Started note', nameOf(b), b.id)
+              setNote({ id: '', bondId: b.id, text: '', pinned: false, author: '', at: '', tag: '' })
+            }}
+          >
+            <Plus size={15} />
+            Add note
+          </button>
+        )
+      }
+    >
+      {!notes.length && <Empty>No notes on this bond.</Empty>}
+      {(tab === 'Overview' ? notes.slice(0, 1) : notes).map((n) => (
+        <article key={n.id} className="bs-note">
+          <div className="bs-author">
+            {n.pinned && <Pin size={14} fill="currentColor" />}
+            <strong>{n.author}</strong>
+            <small>{stamp(n.at)}</small>
+            {n.tag && <span className="badge">{n.tag}</span>}
+            {canEdit && (
+              <div>
+                <button
+                  className="icon-btn"
+                  disabled={pinning}
+                  aria-label={n.pinned ? 'Unpin note' : 'Pin note'}
+                  title={n.pinned ? 'Unpin note' : 'Pin note'}
+                  onClick={() => pinNote(n)}
+                >
+                  <Pin size={15} fill={n.pinned ? 'currentColor' : 'none'} />
+                </button>
+                <button
+                  className="icon-btn"
+                  aria-label="Edit note"
+                  title="Edit note"
+                  onClick={() => {
+                    void log('Opened note editor', nameOf(b), b.id)
+                    setNote(n)
+                  }}
+                >
+                  <Pencil size={15} />
+                </button>
+              </div>
+            )}
+          </div>
+          <p className={tab === 'Overview' ? 'bs-clamp' : ''}>{n.text}</p>
+        </article>
+      ))}
+      {notes.length > 0 && tab === 'Overview' && (
+        <button className="bs-link" onClick={() => show('Notes')}>
+          View notes ({notes.length}) <ArrowRight size={14} />
+        </button>
+      )}
+    </Section>
+  )
+  return (
+    <Layer label={'Bond ' + nameOf(b)} drawer close={close}>
+      <div className="bs-top">
+        <div>
+          <div className="bs-id">
+            <h2>{nameOf(b)}</h2>
+            <button title="Copy number" aria-label="Copy number" className="icon-btn" onClick={copyNumber}>
+              {copy === 'Copied' ? <Check size={16} /> : <ClipboardCopy size={16} />}
+            </button>
+            <span className="badge" data-status={b.status}>
+              {b.status}
+            </span>
+            {copy && <small role="status">{copy}</small>}
+          </div>
+          <span className="muted">
+            {b.type} · {b.office}
+          </span>
+        </div>
+        <Close onClick={close} />
+      </div>
+      <div className="bs-tabs">
+        {tabs.map((t) => (
+          <button key={t} aria-current={tab === t ? 'page' : undefined} onClick={() => show(t)}>
+            {t}
+            {t === 'Notes' && notes.length > 0 && <span>{notes.length}</span>}
+          </button>
+        ))}
+      </div>
+      <div className="bs-pad" key={tab}>
+        {tab === 'Overview' && (
+          <>
+            <div className="bs-totals">
+              <div>
+                <span>Bond amount</span>
+                <strong>{money(b.amount)}</strong>
+              </div>
+              <div>
+                <span>Premium</span>
+                <strong>{money(b.premium)}</strong>
+              </div>
+              <button onClick={() => show('Ledger')}>
+                <span>
+                  Balance <ArrowUpRight size={13} />
+                </span>
+                <strong>{money(outstanding / 100)}</strong>
+              </button>
+            </div>
+            <Section title="Bond information" icon={<ShieldCheck />}>
+              <Details
+                rows={[
+                  ['Case number', b.caseNumber],
+                  ['Bond class', b.category],
+                  ['Surety', b.surety],
+                  ['Court', b.court],
+                  ['Agent', b.agent],
+                  ['Underwriter', b.underwriter],
+                  ['Day file', b.dayFile],
+                  ['Surety share', b.suretyPercent + '%'],
+                ]}
+              />
+              {!!b.flags.length && (
+                <div className="bs-flags">
+                  {b.flags.map((f) => (
+                    <span key={f} className="badge">
+                      {f}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </Section>
+            <Section
+              title="Bond parties"
+              icon={<Users />}
+              action={
+                <button className="bs-link" onClick={() => show('Parties')}>
+                  All parties <ArrowRight size={14} />
+                </button>
+              }
+            >
+              <Details rows={members.slice(0, 2).map(({ p, role }) => [role, p?.name])} />
+            </Section>
+            <Section title="Important dates" icon={<CalendarDays />}>
+              <Details
+                rows={[
+                  ['Issued', date(b.issued)],
+                  ['Hearing / effective', date(b.effective)],
+                  ['Anniversary', date(b.anniversary)],
+                  ['Special notice', date(b.specialNotice)],
+                  ['Exonerated', date(b.exonerated)],
+                  ['Closed in system', date(b.closed)],
+                ]}
+              />
+            </Section>
+            {noteList}
+            <button className="bs-link" onClick={() => show('History')}>
+              <Clock3 size={14} /> Updated {stamp(b.updatedAt)}
+            </button>
+          </>
+        )}
+        {tab === 'Parties' && (
+          <>
+            {members.map(({ role, p }) => (
+              <Section
+                key={role}
+                title={role}
+                action={
+                  p &&
+                  canEdit && (
+                    <button
+                      className="bs-link"
+                      onClick={() => {
+                        void log('Opened party editor', p.name, b.id)
+                        setContact(p)
+                      }}
+                    >
+                      <Pencil size={14} />
+                      Edit contact
+                    </button>
+                  )
+                }
+              >
+                {p ? (
+                  <>
+                    <PartyCard party={p} />
+                    <PartyContact party={p} />
+                  </>
+                ) : (
+                  <span className="muted">Not assigned</span>
+                )}
+              </Section>
+            ))}
+          </>
+        )}
+        {tab === 'Ledger' && (
+          <>
+            <div className="bs-totals">
+              <div>
+                <span>Current due</span>
+                <strong>{money((outstanding - future) / 100)}</strong>
+              </div>
+              <div>
+                <span>Future due</span>
+                <strong>{money(future / 100)}</strong>
+              </div>
+              <div>
+                <span>Total balance</span>
+                <strong>{money(outstanding / 100)}</strong>
+              </div>
+            </div>
+            <Section
+              title="Invoicing"
+              icon={<DollarSign />}
+              action={
+                <button onClick={viewLedger} className="bs-link">
+                  Open invoices <ArrowRight size={14} />
+                </button>
+              }
+            >
+              <Details
+                rows={[
+                  ['Mail to', b.mailTo],
+                  ['Description', b.description],
+                  ['Premium', money(b.premium)],
+                  ['Invoicing', b.flags.includes('No invoice') ? 'Disabled' : 'Enabled'],
+                ]}
+              />
+            </Section>
+            <Section title="Ledger entries" icon={<FileText />}>
+              {!bills.length ? (
+                <Empty>No invoices on this bond.</Empty>
+              ) : (
+                <div className="table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Invoice</th>
+                        <th>Due date</th>
+                        <th>Amount</th>
+                        <th>Receipts</th>
+                        <th>Adj. / returns</th>
+                        <th>Balance</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {bills.map(({ invoice: i, entries, balance }) => {
+                        const received = entries
+                          .filter((e) => e.kind === 'Receipt')
+                          .reduce((n, e) => n + Math.round(e.amount * 100), 0)
+                        return (
+                          <tr key={i.id}>
+                            <td>{i.number}</td>
+                            <td>{date(i.due)}</td>
+                            <td>{money(i.amount)}</td>
+                            {i.status === 'Draft' ? (
+                              <td colSpan={3}>
+                                <span className="badge">Draft</span>
+                              </td>
+                            ) : (
+                              <>
+                                <td>{money(received / 100)}</td>
+                                <td>{money((balance + received - Math.round(i.amount * 100)) / 100)}</td>
+                                <td>{money(balance / 100)}</td>
+                              </>
+                            )}
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Section>
+            {bills.flatMap(({ invoice: i, entries }) =>
+              entries.map((e) => (
+                <div key={e.id} className="bs-transaction">
+                  <div>
+                    <strong>
+                      {e.kind} · {i.number}
+                    </strong>
+                    <small>{[date(e.date), e.paidBy, e.reference].filter(Boolean).join(' · ')}</small>
+                  </div>
+                  <strong>{money(e.kind === 'Adjustment' ? e.amount : -e.amount)}</strong>
+                </div>
+              )),
+            )}
+          </>
+        )}
+        {tab === 'Notes' && noteList}
+        {tab === 'Files' && <AttachmentList ctx={ctx} bondId={b.id} />}
+        {tab === 'History' && <HistoryList ctx={ctx} bondId={b.id} />}
+      </div>
+      {canEdit && (
+        <div className="bs-foot">
+          <button className="btn" onClick={() => edit(true)}>
+            <Copy size={15} />
+            Duplicate
+          </button>
+          <button className="btn" onClick={() => edit(false)}>
+            <Pencil size={15} />
+            Edit bond
+          </button>
+          {['Open', 'Unissued'].includes(b.status) && (
+            <button
+              className="btn primary"
+              onClick={() => {
+                setFlow(b)
+                void log(b.status === 'Open' ? 'Started renewal' : 'Started issue', nameOf(b), b.id)
+              }}
+            >
+              {b.status === 'Open' ? (
+                <>
+                  <RefreshCw size={15} /> Renew bond
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 size={15} /> Issue bond
+                </>
+              )}
+            </button>
+          )}
+        </div>
+      )}
+      {flow && (
+        <Lifecycle
+          ctx={ctx}
+          b={flow}
+          close={() => setFlow(null)}
+          saved={() => {
+            setFlow(null)
+            show(flow.flags.includes('No invoice') ? 'Overview' : 'Ledger')
+          }}
+        />
+      )}
+      {note && <NoteEditor ctx={ctx} initial={note} close={() => setNote(null)} />}
+      {contact && (
+        <PartyEditor
+          ctx={ctx}
+          initial={contact}
+          lockRole
+          onSaved={() => setContact(null)}
+          close={() => setContact(null)}
+        />
+      )}
+    </Layer>
+  )
+}

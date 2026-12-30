@@ -1,0 +1,1590 @@
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
+import { createPortal, flushSync } from 'react-dom'
+import {
+  ArrowUpRight,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  FileText,
+  Plus,
+  Printer,
+  Search,
+  X,
+} from 'lucide-react'
+import type { Bond, Context, Entry, Invoice, Party } from './types'
+import { date, downloadCSV, iso } from './common'
+import './finance.css'
+
+const batches = ['Daily', 'Bi-monthly', 'Monthly', '120+ Daily', 'Email']
+const kinds: Entry['kind'][] = ['Receipt', 'Adjustment', 'Return premium']
+const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+const usd = (cents: number) => currency.format(cents === 0 ? 0 : cents / 100)
+const cents = (amount: number | string) => Math.round(Number(amount) * 100)
+function localDate(shift = 0) {
+  const now = new Date()
+  now.setDate(now.getDate() + shift)
+  return iso(now)
+}
+const bondName = (b: Bond) => b.number || 'Case ' + b.caseNumber
+const signed = (e: Entry) => cents(e.amount) * (e.kind === 'Adjustment' ? 1 : -1)
+const includes = (needle: string, ...values: (string | undefined)[]) =>
+  values.join(' ').toLowerCase().includes(needle.trim().toLowerCase())
+const sum = <T,>(rows: T[], get: (row: T) => number) => rows.reduce((n, r) => n + get(r), 0)
+const byLatest = (a: { date: string }, b: { date: string }) => b.date.localeCompare(a.date)
+const byDue = (a: Bill, b: Bill) => a.invoice.due.localeCompare(b.invoice.due)
+
+type Bill = {
+  invoice: Invoice
+  bond: Bond
+  principal?: Party
+  recipient?: Party
+  entries: Entry[]
+  balance: number
+  daysLate: number
+}
+function useBooks({ data, office }: Context, bondId = '') {
+  const today = localDate()
+  return useMemo(() => {
+    const bonds = data.bonds.filter((b) => (!office || b.office === office) && (!bondId || b.id === bondId))
+    const byId = new Map(bonds.map((b) => [b.id, b]))
+    const parties = new Map(data.parties.map((p) => [p.id, p]))
+    const grouped = new Map<string, Entry[]>()
+    for (const e of data.entries) {
+      if (!grouped.has(e.invoiceId)) grouped.set(e.invoiceId, [])
+      grouped.get(e.invoiceId)!.push(e)
+    }
+    const bills: Bill[] = []
+    for (const invoice of data.invoices) {
+      const bond = byId.get(invoice.bondId)
+      if (!bond) continue
+      const ids: Record<string, string> = {
+        Principal: bond.principal,
+        Attorney: bond.attorney,
+        Obligee: bond.obligee,
+        Subagent: bond.subagent,
+      }
+      const entries = (grouped.get(invoice.id) || []).sort(byLatest)
+      const balance = cents(invoice.amount) + sum(entries, signed)
+      const daysLate = Math.max(0, (Date.parse(today) - Date.parse(invoice.due)) / 86400000)
+      bills.push({
+        invoice,
+        bond,
+        principal: parties.get(bond.principal),
+        recipient: parties.get(ids[bond.mailTo || 'Principal']),
+        entries,
+        balance,
+        daysLate,
+      })
+    }
+    bills.sort(
+      (a, b) =>
+        b.invoice.issued.localeCompare(a.invoice.issued) || b.invoice.number.localeCompare(a.invoice.number),
+    )
+    const posted = bills.filter((b) => b.invoice.status === 'Posted')
+    return { bonds, parties, bills, posted, renewals: data.renewals.filter((r) => byId.has(r.bondId)) }
+  }, [data, office, bondId, today])
+}
+function matches(b: Bill, query: string) {
+  return includes(
+    query,
+    b.invoice.number,
+    b.bond.number,
+    b.bond.caseNumber,
+    b.principal?.name,
+    b.principal?.company,
+    b.recipient?.name,
+    b.invoice.description,
+  )
+}
+function status(b: Bill) {
+  if (b.invoice.status === 'Draft') return 'Draft'
+  if (!b.balance) return 'Paid'
+  if (b.balance < 0) return 'Credit'
+  if (b.daysLate) return 'Past due'
+  return 'Open'
+}
+function Status({ bill }: { bill: Bill }) {
+  return (
+    <span className="badge fin-status" data-status={status(bill)}>
+      {status(bill)}
+    </span>
+  )
+}
+function Pager({
+  count,
+  page,
+  setPage,
+  size,
+}: {
+  count: number
+  page: number
+  setPage: (page: number) => void
+  size: number
+}) {
+  return (
+    <footer className="fin-pager">
+      <span>
+        {count
+          ? `${page * size + 1}–${Math.min(count, page * size + size)} of ${count.toLocaleString('en-US')}`
+          : 'No results'}
+      </span>
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label="Previous page"
+        disabled={!page}
+        onClick={() => setPage(page - 1)}
+      >
+        <ChevronLeft size={16} />
+      </button>
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label="Next page"
+        disabled={page * size + size >= count}
+        onClick={() => setPage(page + 1)}
+      >
+        <ChevronRight size={16} />
+      </button>
+    </footer>
+  )
+}
+function SearchField({
+  value,
+  set,
+  placeholder,
+}: {
+  value: string
+  set: (v: string) => void
+  placeholder: string
+}) {
+  return (
+    <label className="fin-search">
+      <Search size={16} />
+      <input
+        type="search"
+        aria-label={placeholder}
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => set(e.target.value)}
+      />
+    </label>
+  )
+}
+
+function Modal({
+  title,
+  subtitle,
+  close,
+  children,
+  dirty = false,
+}: {
+  title: string
+  subtitle: string
+  close: () => void
+  children: ReactNode
+  dirty?: boolean
+}) {
+  useEffect(() => {
+    if (!dirty) return
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = true
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
+  const label = useId()
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const trigger = document.activeElement
+    ref.current?.focus()
+    const previous = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = previous
+      if (trigger instanceof HTMLElement) trigger.focus()
+    }
+  }, [])
+  return createPortal(
+    <div
+      className="overlay finance fin-overlay"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) close()
+      }}
+    >
+      <div
+        className="dialog fin-modal"
+        role="dialog"
+        aria-labelledby={label}
+        aria-modal="true"
+        tabIndex={-1}
+        ref={ref}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.stopPropagation()
+            close()
+          }
+          if (e.key !== 'Tab') return
+          const nodes = ref.current?.querySelectorAll<HTMLElement>(
+            'button:enabled, input:enabled, select:enabled, textarea:enabled',
+          )
+          if (!nodes?.length) return
+          const first = nodes[0],
+            last = nodes[nodes.length - 1]
+          if (e.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) {
+            e.preventDefault()
+            last.focus()
+          } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault()
+            first.focus()
+          }
+        }}
+      >
+        <header className="dialog-head">
+          <div>
+            <h2 id={label}>{title}</h2>
+            <div className="muted">{subtitle}</div>
+          </div>
+          <button type="button" className="icon-btn" aria-label="Close" onClick={close}>
+            <X size={18} />
+          </button>
+        </header>
+        {children}
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
+// Render a standalone print layout without navigation, hidden columns or pagination.
+function usePrint(log: Context['log']) {
+  const [content, setContent] = useState<ReactNode>(null)
+  async function print(node: ReactNode, target: string, bondId?: string) {
+    await log('Print requested', target, bondId)
+    flushSync(() => setContent(node))
+    window.print()
+    setContent(null)
+  }
+  const layout = content && createPortal(<div className="fin-print">{content}</div>, document.body)
+  return { print, layout }
+}
+function PaperInvoice({ bill, demo }: { bill: Bill; demo: boolean }) {
+  const { invoice, bond, principal, recipient, entries, balance } = bill
+  return (
+    <section>
+      <header>
+        <strong>Bond Services{demo && ' · Sample invoice'}</strong>
+        <b>{bond.office}</b>
+      </header>
+      <h1>Invoice {invoice.number}</h1>
+      <p>
+        Issued {date(invoice.issued)} · Due {date(invoice.due)}
+      </p>
+      <h3>Bill to</h3>
+      <p>
+        {recipient?.name || bond.mailTo || 'Recipient unavailable'}
+        <br />
+        {recipient?.company}
+        <br />
+        {recipient?.address}
+      </p>
+      <h3>Bond {bondName(bond)}</h3>
+      <p>
+        {bond.type} · Case {bond.caseNumber}
+        <br />
+        Principal · {principal?.name}
+        <br />
+        {bond.surety}
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Description</th>
+            <th>Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>{date(invoice.issued)}</td>
+            <td>{invoice.description || 'Bond premium'}</td>
+            <td>{usd(cents(invoice.amount))}</td>
+          </tr>
+          {[...entries].reverse().map((e) => (
+            <tr key={e.id}>
+              <td>{date(e.date)}</td>
+              <td>{e.kind}</td>
+              <td>{usd(signed(e))}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colSpan={2}>Balance due</td>
+            <td>{usd(balance)}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </section>
+  )
+}
+
+type EditProps = { ctx: Context; close: () => void; done: (id: string) => void }
+function DraftForm({ ctx, bonds, existing, close, done }: EditProps & { bonds: Bond[]; existing?: Invoice }) {
+  const [query, setQuery] = useState('')
+  const [bondId, setBondId] = useState(existing?.bondId || (bonds.length === 1 ? bonds[0].id : ''))
+  const [busy, setBusy] = useState(false)
+  const parties = useMemo(() => new Map(ctx.data.parties.map((p) => [p.id, p.name])), [ctx.data.parties])
+  const eligible = bonds.filter((b) => !b.flags.includes('No invoice') || existing?.bondId === b.id)
+  const selected = eligible.find((b) => b.id === bondId)
+  const options = eligible.filter(
+    (b) => b === selected || includes(query, b.number, b.caseNumber, parties.get(b.principal)),
+  )
+  const [issued, setIssued] = useState(existing?.issued || localDate())
+  const [due, setDue] = useState(existing?.due || localDate(30))
+  const [dirty, setDirty] = useState(false)
+  function cancel() {
+    if (!busy && (!dirty || window.confirm('Discard the unsaved invoice changes?'))) close()
+  }
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if (!selected || busy) return
+    const form = new FormData(e.currentTarget)
+    const invoice: Invoice = {
+      id: existing?.id || '',
+      number: existing?.number || '',
+      status: 'Draft',
+      bondId,
+      amount: Number(form.get('amount')),
+      issued,
+      due,
+      description: String(form.get('description')).trim(),
+      batch: String(form.get('batch')),
+    }
+    setBusy(true)
+    const id = await ctx.save('invoice', invoice, 'Invoice draft saved')
+    setBusy(false)
+    if (id) done(id)
+  }
+  return (
+    <Modal
+      title={existing ? 'Edit draft' : 'New invoice'}
+      subtitle={existing?.number || 'Save a draft to review before posting.'}
+      close={cancel}
+      dirty={dirty}
+    >
+      <form onSubmit={submit} onChange={() => setDirty(true)}>
+        <div className="dialog-body fin-form">
+          {!existing && eligible.length > 1 && (
+            <div className="fin-wide">
+              <SearchField value={query} set={setQuery} placeholder="Filter by bond, case or principal" />
+            </div>
+          )}
+          <label className="field fin-wide">
+            Bond
+            <select required value={bondId} disabled={!!existing} onChange={(e) => setBondId(e.target.value)}>
+              <option value="">Choose a bond</option>
+              {options.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.number} · {parties.get(b.principal)} · {b.caseNumber}
+                </option>
+              ))}
+            </select>
+          </label>
+          {!options.length && (
+            <div className="fin-wide muted">
+              No eligible bonds found. Bonds marked “No invoice” are excluded.
+            </div>
+          )}
+          <label className="field">
+            Invoice date
+            <input required type="date" value={issued} onChange={(e) => setIssued(e.target.value)} />
+          </label>
+          <label className="field">
+            Due date
+            <input
+              required
+              type="date"
+              min={existing && existing.due < existing.issued ? undefined : issued}
+              value={due}
+              onChange={(e) => setDue(e.target.value)}
+            />
+          </label>
+          <label className="field">
+            Amount ($)
+            <input
+              key={bondId}
+              autoComplete="off"
+              required
+              name="amount"
+              type="number"
+              min=".01"
+              step=".01"
+              defaultValue={existing?.amount ?? selected?.premium}
+            />
+          </label>
+          <label className="field">
+            Batch
+            <select name="batch" defaultValue={existing?.batch || batches[0]}>
+              {[...new Set([...batches, existing?.batch])].filter(Boolean).map((b) => (
+                <option key={b}>{b}</option>
+              ))}
+            </select>
+          </label>
+          <label className="field fin-wide">
+            Description
+            <input
+              key={bondId}
+              name="description"
+              maxLength={240}
+              defaultValue={existing?.description ?? (selected?.description || 'Bond premium')}
+            />
+          </label>
+          <div className="muted fin-wide">
+            Posting records a charge in the local ledger. No invoice will be emailed or synced to QuickBooks
+            Online.
+          </div>
+        </div>
+        <footer className="dialog-foot">
+          <button className="btn" type="button" onClick={cancel} disabled={busy}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={!selected || busy}>
+            Save draft
+          </button>
+        </footer>
+      </form>
+    </Modal>
+  )
+}
+
+function EntryForm({ ctx, bills, initial, close, done }: EditProps & { bills: Bill[]; initial?: Bill }) {
+  const [busy, setBusy] = useState(false)
+  const [kind, setKind] = useState<Entry['kind']>(initial && initial.balance <= 0 ? 'Adjustment' : 'Receipt')
+  const [query, setQuery] = useState('')
+  const [selected, setSelected] = useState(initial?.invoice.id || '')
+  const [amount, setAmount] = useState(
+    initial && initial.balance > 0 ? (initial.balance / 100).toFixed(2) : '',
+  )
+  const [split, setSplit] = useState(false)
+  const [allocations, setAllocations] = useState<Record<string, string>>({})
+  const [dateValue, setDate] = useState(localDate())
+  const [dirty, setDirty] = useState(false)
+  const [page, setPage] = useState(0)
+  const candidates = bills.filter((b) => kind === 'Adjustment' || b.balance > 0)
+  const record = candidates.find((b) => b.invoice.id === selected)
+  const options = candidates.filter((b) => (b === record && !split) || matches(b, query))
+  const applied = split
+    ? candidates.filter((b) => cents(allocations[b.invoice.id]) > 0)
+    : record
+      ? [record]
+      : []
+  const appliedCents = (b: Bill) => cents(split ? allocations[b.invoice.id] : amount)
+  const remaining = cents(amount) - sum(applied, appliedCents)
+  const preview = record && record.balance + cents(amount) * (kind === 'Adjustment' ? 1 : -1)
+  const over = applied.some((b) => appliedCents(b) > b.balance && kind !== 'Adjustment')
+  const valid = applied.length > 0 && applied.length <= 500 && !!cents(amount) && !remaining && !over
+  const pageNumber = Math.min(page, Math.max(0, Math.ceil(options.length / 5) - 1))
+  function cancel() {
+    if (!busy && (!dirty || window.confirm('Discard this unposted ledger entry?'))) close()
+  }
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if (!valid || busy) return
+    const form = new FormData(e.currentTarget)
+    const entries: Entry[] = applied.map((b) => ({
+      id: '',
+      invoiceId: b.invoice.id,
+      kind,
+      amount: appliedCents(b) / 100,
+      date: dateValue,
+      reference: String(form.get('reference') || '').trim(),
+      paidBy: String(form.get('paidBy') || '').trim(),
+      depositDate: String(form.get('depositDate') || ''),
+    }))
+    if (
+      !window.confirm(
+        `Post ${usd(cents(amount))} ${split ? 'across ' + applied.length + ' invoices' : 'to ' + record?.invoice.number}? Posted entries cannot be edited.`,
+      )
+    )
+      return
+    setBusy(true)
+    const id = await ctx.save(
+      split ? 'receipts' : 'entry',
+      split ? { entries } : entries[0],
+      kind + ' posted',
+    )
+    setBusy(false)
+    if (id) done(split ? '' : selected)
+  }
+  return (
+    <Modal title="Post ledger entry" subtitle={ctx.office || 'All offices'} close={cancel} dirty={dirty}>
+      <form onSubmit={submit} onChange={() => setDirty(true)}>
+        <div className="dialog-body fin-form">
+          <label className="field">
+            Entry type
+            <select
+              value={kind}
+              onChange={(e) => {
+                setKind(e.target.value as Entry['kind'])
+                setSplit(false)
+                setAmount('')
+              }}
+            >
+              {kinds.map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            Posting date
+            <input type="date" required value={dateValue} onChange={(e) => setDate(e.target.value)} />
+          </label>
+          <label className="field">
+            Amount ($)
+            <input
+              type="number"
+              step=".01"
+              min={kind === 'Adjustment' ? undefined : '.01'}
+              required
+              value={amount}
+              placeholder="0.00"
+              onChange={(e) => setAmount(e.target.value)}
+            />
+          </label>
+          <label className="field">
+            {kind === 'Receipt' ? 'Check # or reference' : 'Reason or reference'}
+            <input name="reference" required={kind !== 'Receipt'} maxLength={120} />
+          </label>
+          {kind === 'Receipt' && (
+            <>
+              <label className="field">
+                Paid by
+                <input name="paidBy" maxLength={100} />
+              </label>
+              <label className="field">
+                Bank deposit date
+                <input type="date" name="depositDate" />
+              </label>
+              <label className="fin-check fin-wide">
+                <input
+                  type="checkbox"
+                  checked={split}
+                  onChange={(e) => {
+                    setSplit(e.target.checked)
+                    setPage(0)
+                  }}
+                />
+                Apply across multiple invoices
+              </label>
+            </>
+          )}
+          {kind === 'Adjustment' && (
+            <div className="fin-wide muted">
+              A positive adjustment increases the balance. A negative adjustment reduces it.
+            </div>
+          )}
+          {kind === 'Return premium' && (
+            <div className="fin-wide muted">
+              Return premium reduces the outstanding balance and records no cash receipt.
+            </div>
+          )}
+          <div className="fin-wide">
+            <SearchField
+              value={query}
+              set={(v) => {
+                setQuery(v)
+                setPage(0)
+              }}
+              placeholder="Filter by bond, invoice, case or principal"
+            />
+          </div>
+          {split ? (
+            <div className="fin-wide">
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Invoice / bond</th>
+                      <th>Balance</th>
+                      <th>Apply ($)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {options.slice(pageNumber * 5, pageNumber * 5 + 5).map((b) => (
+                      <tr key={b.invoice.id}>
+                        <td>
+                          {b.invoice.number}
+                          <small>{bondName(b.bond)}</small>
+                        </td>
+                        <td>{usd(b.balance)}</td>
+                        <td>
+                          <input
+                            className="fin-apply"
+                            type="number"
+                            aria-label={'Apply to ' + b.invoice.number}
+                            min="0"
+                            max={b.balance / 100}
+                            step=".01"
+                            placeholder="0.00"
+                            value={allocations[b.invoice.id] || ''}
+                            onChange={(e) =>
+                              setAllocations({ ...allocations, [b.invoice.id]: e.target.value })
+                            }
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <Pager count={options.length} page={pageNumber} setPage={setPage} size={5} />
+              <div className="fin-summary">
+                <span>{applied.length} selected</span>
+                <b>Unapplied {usd(remaining)}</b>
+              </div>
+              {!!applied.length && (
+                <div className="fin-allocations">
+                  {applied.map((b) => (
+                    <button
+                      key={b.invoice.id}
+                      className="btn small"
+                      type="button"
+                      onClick={() => setAllocations({ ...allocations, [b.invoice.id]: '' })}
+                    >
+                      {b.invoice.number} · {usd(appliedCents(b))}
+                      <X size={12} />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              <label className="field fin-wide">
+                Posted invoice
+                <select
+                  required
+                  value={record?.invoice.id || ''}
+                  onChange={(e) => {
+                    setSelected(e.target.value)
+                    setAmount('')
+                  }}
+                >
+                  <option value="">Choose an invoice</option>
+                  {options.map((b) => (
+                    <option value={b.invoice.id} key={b.invoice.id}>
+                      {b.invoice.number} · {bondName(b.bond)} · {b.principal?.name} · {usd(b.balance)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {record && (
+                <div className="fin-summary fin-wide">
+                  <span>Balance {usd(record.balance)}</span>
+                  <b>New balance {usd(preview!)}</b>
+                </div>
+              )}
+            </>
+          )}
+          {!options.length && <div className="muted fin-wide">No eligible posted invoices found.</div>}
+          {over && (
+            <div className="fin-error fin-wide">The amount applied exceeds the outstanding balance.</div>
+          )}
+          {applied.length > 500 && (
+            <div className="fin-error fin-wide">Select up to 500 invoices per receipt.</div>
+          )}
+        </div>
+        <footer className="dialog-foot">
+          <button type="button" className="btn" onClick={cancel} disabled={busy}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={!valid || busy}>
+            Post {kind.toLowerCase()}
+          </button>
+        </footer>
+      </form>
+    </Modal>
+  )
+}
+
+function InvoiceDetail({
+  ctx,
+  bill,
+  close,
+  edit,
+  pay,
+  print,
+}: {
+  ctx: Context
+  bill: Bill
+  close: () => void
+  edit: () => void
+  pay: () => void
+  print: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const { invoice, bond, principal, recipient, entries, balance } = bill
+  const draft = invoice.status === 'Draft'
+  const canEdit = ctx.data.user.role !== 'Viewer'
+  async function post() {
+    if (
+      busy ||
+      !window.confirm(
+        `Post ${invoice.number} for ${usd(cents(invoice.amount))}? The ledger charge will be final. No email will be sent.`,
+      )
+    )
+      return
+    setBusy(true)
+    await ctx.save('invoice', { ...invoice, status: 'Posted' }, 'Invoice posted')
+    setBusy(false)
+  }
+  return (
+    <Modal
+      title={'Invoice ' + invoice.number}
+      subtitle={bond.office + ' · ' + invoice.batch + ' batch'}
+      close={() => {
+        if (!busy) close()
+      }}
+    >
+      <div className="dialog-body fin-detail">
+        <div className="fin-summary">
+          <div>
+            <small>{draft ? 'Draft amount' : 'Balance due'}</small>
+            <h2>{usd(balance)}</h2>
+          </div>
+          <Status bill={bill} />
+        </div>
+        <div className="fin-detail-grid">
+          <div>
+            <small>Bond</small>
+            <button
+              type="button"
+              className="fin-link"
+              onClick={() => {
+                close()
+                ctx.openBond(bond.id)
+              }}
+            >
+              {bondName(bond)}
+              <ArrowUpRight size={14} />
+            </button>
+          </div>
+          <div>
+            <small>Principal</small>
+            {principal?.name || '—'}
+          </div>
+          <div>
+            <small>Invoice date</small>
+            {date(invoice.issued)}
+          </div>
+          <div>
+            <small>Due date</small>
+            {date(invoice.due)}
+          </div>
+          <div>
+            <small>Bill to · {bond.mailTo || 'Principal'}</small>
+            {recipient?.name || 'Unassigned'}
+            <small>{recipient?.address}</small>
+          </div>
+          <div>
+            <small>Description</small>
+            {invoice.description || 'Bond premium'}
+          </div>
+        </div>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Activity</th>
+                <th>Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>{date(invoice.issued)}</td>
+                <td>{draft ? 'Invoice draft' : 'Invoice posted'}</td>
+                <td>{usd(cents(invoice.amount))}</td>
+              </tr>
+              {[...entries].reverse().map((e) => (
+                <tr key={e.id}>
+                  <td>{date(e.date)}</td>
+                  <td>
+                    {e.kind}
+                    <small>
+                      {[e.reference, e.paidBy, e.depositDate && 'Deposit ' + date(e.depositDate)]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </small>
+                  </td>
+                  <td>{usd(signed(e))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {draft && bond.flags.includes('No invoice') && (
+          <p className="fin-error">Invoicing is disabled for this bond.</p>
+        )}
+        {draft && !bond.flags.includes('No invoice') && (
+          <p className="muted">Review the details before posting. Posted invoices cannot be edited.</p>
+        )}
+      </div>
+      <footer className="dialog-foot">
+        {draft ? (
+          canEdit &&
+          !bond.flags.includes('No invoice') && (
+            <>
+              <button type="button" className="btn" disabled={busy} onClick={edit}>
+                Edit draft
+              </button>
+              <button type="button" className="btn primary" disabled={busy} onClick={post}>
+                <Check size={16} />
+                Post invoice
+              </button>
+            </>
+          )
+        ) : (
+          <>
+            <button type="button" className="btn" onClick={print}>
+              <Printer size={16} />
+              Print invoice
+            </button>
+            {canEdit && (
+              <button type="button" className="btn primary" onClick={pay}>
+                <Plus size={16} />
+                Record entry
+              </button>
+            )}
+          </>
+        )}
+      </footer>
+    </Modal>
+  )
+}
+
+type LedgerRow = { bill: Bill; date: string; amount: number; type: string; entry?: Entry }
+function ledger(posted: Bill[]) {
+  const rows: LedgerRow[] = []
+  for (const bill of posted) {
+    rows.push({ bill, date: bill.invoice.issued, amount: cents(bill.invoice.amount), type: 'Invoice' })
+    for (const entry of bill.entries)
+      rows.push({ bill, date: entry.date, amount: signed(entry), type: entry.kind, entry })
+  }
+  return rows.sort(byLatest)
+}
+type FinanceProps = Context & { page: 'Invoices' | 'Accounting'; bondId: string; clearBond: () => void }
+export function Finance(props: FinanceProps) {
+  return <FinanceView key={props.page + '-' + props.bondId} {...props} />
+}
+function FinanceView(ctx: FinanceProps) {
+  const { page, bondId, clearBond, data, openBond, log } = ctx
+  const { bonds, bills, posted } = useBooks(ctx, bondId)
+  const canEdit = data.user.role !== 'Viewer'
+  const accounting = page === 'Accounting'
+  const { print, layout } = usePrint(log)
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState('')
+  const [batch, setBatch] = useState('')
+  const [period, setPeriod] = useState('')
+  const [offset, setOffset] = useState(0)
+  const [modal, setModal] = useState<'draft' | 'entry' | 'detail' | ''>('')
+  const [id, setId] = useState('')
+  const selected = bills.find((b) => b.invoice.id === id)
+  const transactions = useMemo(() => ledger(posted), [posted])
+  const open = posted.filter((b) => b.balance > 0)
+  const past = open.filter((b) => b.daysLate > 0)
+  const receipts = transactions.filter((t) => t.type === 'Receipt')
+  const drafts = bills.filter((b) => b.invoice.status === 'Draft')
+  const byStatus = (b: Bill) =>
+    !filter ||
+    (filter === '120+ days'
+      ? b.daysLate >= 120 && b.balance > 0 && b.invoice.status === 'Posted'
+      : status(b) === filter)
+  const rows = bills.filter((b) => (!batch || b.invoice.batch === batch) && byStatus(b) && matches(b, query))
+  const printable = rows.filter((b) => b.invoice.status === 'Posted')
+  const items = transactions.filter(
+    (t) =>
+      (!filter || t.type === filter) &&
+      (!period || t.date.startsWith(period)) &&
+      (matches(t.bill, query) || includes(query, t.entry?.reference, t.entry?.paidBy)),
+  )
+  const count = accounting ? items.length : rows.length
+  const size = 20
+  const current = Math.min(offset, Math.max(0, Math.ceil(count / size) - 1))
+  const scopedBond = data.bonds.find((b) => b.id === bondId)
+  const scope = scopedBond ? bondName(scopedBond) : ctx.office || 'All offices'
+  const view = [
+    scope,
+    filter,
+    batch,
+    period,
+    query.trim() && 'Search',
+    count + ' results',
+    'Page ' + (current + 1),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void log('Viewed ' + page.toLowerCase(), view, bondId)
+    }, 350)
+    return () => window.clearTimeout(timer)
+  }, [page, view, query, bondId])
+  useEffect(() => setOffset(0), [query, filter, period, batch, ctx.office])
+  function detail(next: string) {
+    setId(next)
+    setModal(next ? 'detail' : '')
+    const bill = bills.find((b) => b.invoice.id === next)
+    if (bill) void log('Viewed invoice', bill.invoice.number, bill.bond.id)
+  }
+  function close() {
+    if (modal === 'draft' || modal === 'entry') {
+      void log(
+        modal === 'draft' ? 'Cancelled invoice editor' : 'Cancelled ledger entry',
+        selected?.invoice.number || scope,
+        selected?.bond.id || bondId,
+      )
+    }
+    setId('')
+    setModal('')
+  }
+  function start(mode: 'draft' | 'entry', bill?: Bill) {
+    setId(bill?.invoice.id || '')
+    setModal(mode)
+    void log(
+      mode === 'draft' ? 'Opened invoice editor' : 'Opened entry form',
+      bill?.invoice.number || scope,
+      bill?.bond.id || bondId,
+    )
+  }
+  function printInvoices(list: Bill[]) {
+    if (
+      list.length > 1 &&
+      !window.confirm(
+        'Open the print dialog for ' + list.length + ' posted invoices? Each starts on a separate page.',
+      )
+    )
+      return
+    const target =
+      list.length === 1
+        ? list[0].invoice.number
+        : [
+            scope,
+            batch || 'All batches',
+            filter || 'All statuses',
+            list.length + ' invoices',
+            list.map((b) => b.invoice.number).join(', '),
+          ]
+            .join(' · ')
+            .slice(0, 4000)
+    void print(
+      list.map((b) => <PaperInvoice key={b.invoice.id} bill={b} demo={data.demo} />),
+      target,
+      list.length === 1 ? list[0].bond.id : bondId,
+    )
+  }
+  const link = (bill: Bill) => (
+    <button className="fin-link" onClick={() => detail(bill.invoice.id)}>
+      {bill.invoice.number}
+    </button>
+  )
+  const bondLink = (b: Bond) => (
+    <button className="fin-link" onClick={() => openBond(b.id)}>
+      {bondName(b)}
+      <ArrowUpRight size={13} />
+    </button>
+  )
+  return (
+    <div className="finance">
+      <div className="page-head">
+        <div>
+          <h1>{page}</h1>
+          {bondId ? (
+            <button className="btn small" onClick={clearBond}>
+              {scope}
+              <X size={14} />
+            </button>
+          ) : (
+            <div className="muted">
+              {ctx.office || 'All offices'} ·{' '}
+              {accounting ? 'Posted charges and payments' : 'Invoice drafts and posted balances'}
+            </div>
+          )}
+        </div>
+        <div className="fin-actions">
+          {!accounting && (
+            <button
+              className="btn"
+              disabled={!printable.length}
+              title="Print all posted invoices matching the filters"
+              onClick={() => printInvoices(printable)}
+            >
+              <Printer size={16} />
+              Print posted ({printable.length})
+            </button>
+          )}
+          {canEdit && (
+            <button
+              className="btn primary"
+              disabled={accounting ? !posted.length : !bonds.some((b) => !b.flags.includes('No invoice'))}
+              onClick={() => start(accounting ? 'entry' : 'draft')}
+            >
+              <Plus size={17} />
+              {accounting ? 'Record entry' : 'New invoice'}
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="fin-stats">
+        <div className="panel">
+          <span>Outstanding</span>
+          <strong>{usd(sum(open, (b) => b.balance))}</strong>
+          <small>{open.length} unpaid invoices</small>
+        </div>
+        <div className="panel">
+          <span>Past due</span>
+          <strong className={past.length ? 'fin-error' : ''}>{usd(sum(past, (b) => b.balance))}</strong>
+          <small>{past.length} overdue invoices</small>
+        </div>
+        <div className="panel">
+          <span>Cash receipts</span>
+          <strong>{usd(-sum(receipts, (r) => r.amount))}</strong>
+          <small>{receipts.length} posted payments</small>
+        </div>
+        {accounting ? (
+          <div className="panel">
+            <span>Net adjustments</span>
+            <strong>
+              {usd(
+                sum(
+                  transactions.filter((t) => t.type === 'Adjustment'),
+                  (t) => t.amount,
+                ),
+              )}
+            </strong>
+            <small>Excludes return premiums</small>
+          </div>
+        ) : (
+          <div className="panel">
+            <span>Draft invoices</span>
+            <strong>{drafts.length}</strong>
+            <small>{usd(sum(drafts, (b) => cents(b.invoice.amount)))} awaiting review</small>
+          </div>
+        )}
+      </div>
+      <section className="panel fin-list">
+        <div className="fin-toolbar">
+          <SearchField
+            value={query}
+            set={setQuery}
+            placeholder={
+              accounting ? 'Invoice, bond, principal or check #' : 'Invoice, bond, case or principal'
+            }
+          />
+          {accounting ? (
+            <input
+              type="month"
+              aria-label="Posting month"
+              value={period}
+              onChange={(e) => setPeriod(e.target.value)}
+            />
+          ) : (
+            <select aria-label="Invoice batch" value={batch} onChange={(e) => setBatch(e.target.value)}>
+              <option value="">All batches</option>
+              {[...new Set([...batches, ...bills.map((b) => b.invoice.batch)])].filter(Boolean).map((b) => (
+                <option key={b}>{b}</option>
+              ))}
+            </select>
+          )}
+          <select
+            aria-label={accounting ? 'Entry type' : 'Invoice status'}
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          >
+            <option value="">{accounting ? 'All entries' : 'All statuses'}</option>
+            {(accounting
+              ? ['Invoice', ...kinds]
+              : ['Draft', 'Open', 'Paid', 'Past due', '120+ days', 'Credit']
+            ).map((f) => (
+              <option key={f}>{f}</option>
+            ))}
+          </select>
+          {(filter || period || query || batch) && (
+            <button
+              className="btn small"
+              onClick={() => {
+                setFilter('')
+                setPeriod('')
+                setQuery('')
+                setBatch('')
+              }}
+            >
+              Clear
+            </button>
+          )}
+        </div>
+        <div className="table-scroll">
+          <table>
+            {accounting ? (
+              <>
+                <thead>
+                  <tr>
+                    <th>Posted</th>
+                    <th>Entry</th>
+                    <th>Invoice</th>
+                    <th>Bond</th>
+                    <th>Principal</th>
+                    <th>Reference</th>
+                    <th className="fin-money">Ledger change</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.slice(current * size, current * size + size).map((t) => (
+                    <tr key={t.entry?.id || t.bill.invoice.id}>
+                      <td>{date(t.date)}</td>
+                      <td>{t.type}</td>
+                      <td>{link(t.bill)}</td>
+                      <td>{bondLink(t.bill.bond)}</td>
+                      <td>{t.bill.principal?.name}</td>
+                      <td>{t.entry?.reference || '—'}</td>
+                      <td className="fin-money" style={{ color: t.amount < 0 ? 'var(--green)' : undefined }}>
+                        {usd(t.amount)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </>
+            ) : (
+              <>
+                <thead>
+                  <tr>
+                    <th>Invoice</th>
+                    <th>Principal</th>
+                    <th>Bond</th>
+                    <th>Batch</th>
+                    <th>Due</th>
+                    <th>Status</th>
+                    <th className="fin-money">Amount</th>
+                    <th className="fin-money">Balance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.slice(current * size, current * size + size).map((b) => (
+                    <tr key={b.invoice.id}>
+                      <td>{link(b)}</td>
+                      <td>{b.principal?.name}</td>
+                      <td>{bondLink(b.bond)}</td>
+                      <td>{b.invoice.batch}</td>
+                      <td>{date(b.invoice.due)}</td>
+                      <td>
+                        <Status bill={b} />
+                      </td>
+                      <td className="fin-money">{usd(cents(b.invoice.amount))}</td>
+                      <td className="fin-money">{b.invoice.status === 'Draft' ? '—' : usd(b.balance)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </>
+            )}
+          </table>
+        </div>
+        {!count && (
+          <div className="fin-empty">
+            <FileText size={28} />
+            <h3>No {accounting ? 'ledger entries' : 'invoices'} found</h3>
+            {filter || period || query || batch
+              ? 'Try a different filter.'
+              : accounting
+                ? 'Post an invoice to start recording receipts.'
+                : 'Create a draft from an eligible bond.'}
+          </div>
+        )}
+        <Pager count={count} page={current} setPage={setOffset} size={size} />
+      </section>
+      <p className="muted">
+        {accounting
+          ? 'Negative amounts reduce the outstanding balance.'
+          : 'Invoices stay in Bond Services. QuickBooks Online and email delivery are not connected.'}
+      </p>
+      {modal === 'draft' && (
+        <DraftForm ctx={ctx} bonds={bonds} existing={selected?.invoice} close={close} done={detail} />
+      )}
+      {modal === 'entry' && (
+        <EntryForm ctx={ctx} bills={posted} initial={selected} close={close} done={detail} />
+      )}
+      {modal === 'detail' && selected && (
+        <InvoiceDetail
+          ctx={ctx}
+          bill={selected}
+          close={close}
+          edit={() => start('draft', selected)}
+          pay={() => start('entry', selected)}
+          print={() => printInvoices([selected])}
+        />
+      )}
+      {layout}
+    </div>
+  )
+}
+
+const reportTypes = {
+  Aging: 'Due',
+  'Bond renewals': 'Renewed',
+  'Renewal schedule': 'Anniversary',
+  'Bonds issued': 'Issued',
+  'Bond exoneration': 'Exonerated',
+  'Special notice': 'Notice',
+  'Daily renewal exceptions': 'Anniversary',
+  'Cash receipts': 'Posted',
+  'Ledger summary': 'Posted',
+  'Business summary': 'Issued',
+  'Surety detail unpaid 120+': 'Due',
+} as const
+type ReportName = keyof typeof reportTypes
+type ReportRow = { id?: string; cells: string[] }
+type Report = { columns: string[]; rows: ReportRow[]; note: string; total: string }
+function buildReport(
+  name: ReportName,
+  books: ReturnType<typeof useBooks>,
+  from: string,
+  to: string,
+  surety: string,
+  court: string,
+): Report {
+  const { bonds, posted, parties } = books
+  const inRange = (date: string) => !!date && (!from || date >= from) && (!to || date <= to)
+  const keep = (b: Bond) => (!surety || b.surety === surety) && (!court || b.court === court)
+  const matching = bonds.filter(keep)
+  const scope = posted.filter((b) => keep(b.bond))
+  const principal = (b: Bond) => parties.get(b.principal)?.name || '—'
+  if (name === 'Aging' || name === 'Surety detail unpaid 120+') {
+    const unpaid = scope
+      .filter((b) => inRange(b.invoice.due) && b.balance > 0 && (name === 'Aging' || b.daysLate >= 120))
+      .sort(byDue)
+    const bucket = (d: number) =>
+      d >= 120
+        ? '120+ days'
+        : d > 90
+          ? '91–119 days'
+          : d > 60
+            ? '61–90 days'
+            : d > 30
+              ? '31–60 days'
+              : d
+                ? '1–30 days'
+                : 'Current'
+    return {
+      columns: ['Bond', 'Principal', 'Surety', 'Invoice', 'Due', 'Age', 'Balance'],
+      rows: unpaid.map((b) => ({
+        id: b.bond.id,
+        cells: [
+          bondName(b.bond),
+          principal(b.bond),
+          b.bond.surety,
+          b.invoice.number,
+          date(b.invoice.due),
+          bucket(b.daysLate),
+          usd(b.balance),
+        ],
+      })),
+      note: 'Outstanding posted invoices as of ' + date(localDate()),
+      total: usd(sum(unpaid, (b) => b.balance)) + ' outstanding',
+    }
+  }
+  if (name === 'Cash receipts' || name === 'Ledger summary') {
+    const cash = name === 'Cash receipts'
+    const lines = ledger(scope).filter((t) => inRange(t.date) && (!cash || t.type === 'Receipt'))
+    const value = (t: LedgerRow) => (cash ? -t.amount : t.amount)
+    return {
+      columns: [
+        'Bond',
+        'Invoice',
+        'Posted',
+        cash ? 'Paid by' : 'Entry',
+        'Reference',
+        cash ? 'Deposited' : 'Principal',
+        cash ? 'Receipt' : 'Ledger change',
+      ],
+      rows: lines.map((t) => ({
+        id: t.bill.bond.id,
+        cells: [
+          bondName(t.bill.bond),
+          t.bill.invoice.number,
+          date(t.date),
+          cash ? t.entry?.paidBy || '—' : t.type,
+          t.entry?.reference || '—',
+          cash ? date(t.entry?.depositDate || '') : principal(t.bill.bond),
+          usd(value(t)),
+        ],
+      })),
+      note: cash
+        ? 'Payments applied to posted invoices'
+        : 'Invoiced amounts plus adjustments, less receipts and returned premiums',
+      total: usd(sum(lines, value)) + (cash ? ' received' : ' net change'),
+    }
+  }
+  if (name === 'Bond renewals') {
+    const records = new Map(matching.map((b) => [b.id, b]))
+    const renewed = books.renewals.filter((r) => records.has(r.bondId) && inRange(r.date)).sort(byLatest)
+    return {
+      columns: ['Bond', 'Principal', 'Renewed', 'Next anniversary', 'Surety', 'Premium'],
+      rows: renewed.map((r) => {
+        const b = records.get(r.bondId)!
+        return {
+          id: b.id,
+          cells: [
+            bondName(b),
+            principal(b),
+            date(r.date),
+            date(r.anniversary),
+            b.surety,
+            usd(cents(r.premium)),
+          ],
+        }
+      }),
+      note: 'Completed renewals by transaction date',
+      total: usd(sum(renewed, (r) => cents(r.premium))) + ' premium',
+    }
+  }
+  if (name === 'Business summary') {
+    const issued = matching.filter((b) => inRange(b.issued))
+    const groups = [...new Set(issued.map((b) => b.office))].sort()
+    return {
+      columns: ['Office', 'Issued', 'Open', 'In claim', 'Bond amount', 'Premium'],
+      rows: groups.map((office) => {
+        const group = issued.filter((b) => b.office === office)
+        return {
+          cells: [
+            office,
+            String(group.length),
+            String(group.filter((b) => b.status === 'Open').length),
+            String(group.filter((b) => b.status === 'In Claim').length),
+            usd(sum(group, (b) => cents(b.amount))),
+            usd(sum(group, (b) => cents(b.premium))),
+          ],
+        }
+      }),
+      note: 'Bonds grouped by issuing office and current status',
+      total: usd(sum(issued, (b) => cents(b.premium))) + ' premium',
+    }
+  }
+  const field =
+    name === 'Bond exoneration'
+      ? 'exonerated'
+      : name === 'Bonds issued'
+        ? 'issued'
+        : name === 'Special notice'
+          ? 'specialNotice'
+          : 'anniversary'
+  const exceptions = name === 'Daily renewal exceptions'
+  const due = matching
+    .filter(
+      (b) =>
+        inRange(b[field]) &&
+        (field !== 'anniversary' || b.status === 'Open') &&
+        (!exceptions || b.anniversary <= localDate()),
+    )
+    .sort((a, b) => a[field].localeCompare(b[field]))
+  return {
+    columns: ['Bond', 'Principal', reportTypes[name], 'Type', 'Status', 'Surety', 'Premium'],
+    rows: due.map((b) => ({
+      id: b.id,
+      cells: [bondName(b), principal(b), date(b[field]), b.type, b.status, b.surety, usd(cents(b.premium))],
+    })),
+    note: exceptions
+      ? 'Open bonds with an anniversary today or earlier'
+      : field === 'anniversary'
+        ? 'Open bonds by anniversary date'
+        : 'Bonds by ' + reportTypes[name].toLowerCase() + ' date',
+    total: usd(sum(due, (b) => cents(b.premium))) + ' premium',
+  }
+}
+export function Reports(ctx: Context) {
+  const books = useBooks(ctx)
+  const { print, layout } = usePrint(ctx.log)
+  const [name, setName] = useState<ReportName>('Aging')
+  const [surety, setSurety] = useState('')
+  const [court, setCourt] = useState('')
+  const [from, setFrom] = useState('')
+  const [to, setTo] = useState('')
+  const [offset, setOffset] = useState(0)
+  const report = useMemo(
+    () => buildReport(name, books, from, to, surety, court),
+    [name, books, from, to, surety, court],
+  )
+  const options = (key: 'surety' | 'court') =>
+    [...new Set(ctx.data.bonds.map((b) => b[key]).filter(Boolean))].sort()
+  const count = report.rows.length
+  const size = 20
+  const current = Math.min(offset, Math.max(0, Math.ceil(count / size) - 1))
+  const range =
+    from && to
+      ? date(from) + ' – ' + date(to)
+      : from
+        ? 'From ' + date(from)
+        : to
+          ? 'Through ' + date(to)
+          : 'All dates'
+  const scope = [ctx.office || 'All offices', surety, court, range].filter(Boolean).join(' · ')
+  const target = [name, scope, count + ' rows'].join(' · ')
+  useEffect(() => {
+    setOffset(0)
+    const timer = window.setTimeout(() => {
+      void ctx.log('Viewed report', target)
+    }, 350)
+    return () => window.clearTimeout(timer)
+  }, [target])
+  const table = (paper = false) => (
+    <table>
+      <thead>
+        <tr>
+          {report.columns.map((c) => (
+            <th key={c}>{c}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {(paper ? report.rows : report.rows.slice(current * size, current * size + size)).map((r, i) => (
+          <tr key={i}>
+            {r.cells.map((value, j) => (
+              <td key={j}>
+                {!paper && !j && r.id ? (
+                  <button className="fin-link" onClick={() => ctx.openBond(r.id!)}>
+                    {value}
+                    <ArrowUpRight size={14} />
+                  </button>
+                ) : (
+                  value
+                )}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+  async function exportCsv() {
+    await ctx.log('Exported CSV', target)
+    downloadCSV(
+      (ctx.data.demo ? 'sample-' : '') + name.toLowerCase().replaceAll(' ', '-') + '-' + localDate(),
+      [report.columns, ...report.rows.map((r) => r.cells)],
+    )
+  }
+  function printReport() {
+    void print(
+      <section>
+        <header>
+          <strong>Bond Services{ctx.data.demo && ' · Sample report'}</strong>
+          <b>{date(localDate())}</b>
+        </header>
+        <h1>{name}</h1>
+        <p>{scope}</p>
+        <p>{report.note}</p>
+        <h3>{report.total}</h3>
+        {table(true)}
+      </section>,
+      target,
+    )
+  }
+  return (
+    <div className="finance">
+      <div className="page-head">
+        <div>
+          <h1>Reports</h1>
+          <div className="muted">
+            {ctx.office || 'All offices'} · {date(localDate())}
+          </div>
+        </div>
+        <div className="fin-actions">
+          <button className="btn" onClick={printReport} disabled={!count}>
+            <Printer size={16} />
+            Print
+          </button>
+          <button className="btn primary" onClick={exportCsv} disabled={!count}>
+            <Download size={16} />
+            Export CSV
+          </button>
+        </div>
+      </div>
+      <div className="panel fin-filters">
+        <label className="field">
+          Report
+          <select value={name} onChange={(e) => setName(e.target.value as ReportName)}>
+            {Object.keys(reportTypes).map((n) => (
+              <option key={n}>{n}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          {reportTypes[name]} from
+          <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} />
+        </label>
+        <label className="field">
+          Through
+          <input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} />
+        </label>
+        <label className="field">
+          Surety
+          <select value={surety} onChange={(e) => setSurety(e.target.value)}>
+            <option value="">All sureties</option>
+            {options('surety').map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+        </label>
+        <label className="field">
+          Court
+          <select value={court} onChange={(e) => setCourt(e.target.value)}>
+            <option value="">All courts</option>
+            {options('court').map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+        </label>
+        <button
+          className="btn"
+          onClick={() => {
+            setFrom('')
+            setTo('')
+            setCourt('')
+            setSurety('')
+          }}
+        >
+          Reset
+        </button>
+      </div>
+      <section className="panel fin-list fin-report">
+        <div className="fin-toolbar">
+          <div>
+            <h2>{name}</h2>
+            <div className="muted">{report.note}</div>
+          </div>
+          <b>{report.total}</b>
+        </div>
+        <div className="table-scroll">{table()}</div>
+        {!count && (
+          <div className="fin-empty">
+            {from && to && from > to
+              ? 'Choose an end date on or after the start date.'
+              : 'No records matched these filters.'}
+          </div>
+        )}
+        <Pager
+          count={count}
+          page={current}
+          setPage={(p) => {
+            setOffset(p)
+            void ctx.log('Viewed report page', target + ' · Page ' + (p + 1))
+          }}
+          size={size}
+        />
+      </section>
+      {layout}
+    </div>
+  )
+}

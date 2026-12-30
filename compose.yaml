@@ -1,0 +1,19 @@
+name: bond-tracking
+services:
+  app:
+    image: bond-services:local
+    build: .
+    ports:
+      - "127.0.0.1:${BOND_PORT:-4287}:3000"
+    volumes:
+      - portfolio:/var/lib/bonds
+      - demo-keys:/var/lib/bond-keys
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+volumes:
+  portfolio:
+  demo-keys:

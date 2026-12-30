@@ -1,0 +1,111 @@
+.directory {
+  overflow: hidden;
+}
+.list-tools,
+.pager,
+.actions,
+.sort-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.list-tools,
+.advanced {
+  padding: 18px;
+}
+.list-tools .search-box {
+  flex: 1;
+  min-width: 190px;
+}
+.list-tools select,
+.list-tools > input {
+  width: auto;
+  max-width: 100%;
+}
+.list-tools.windows {
+  gap: 5px;
+  padding-bottom: 0;
+}
+.windows button {
+  padding: 9px 13px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.windows button:hover {
+  color: var(--text);
+}
+button.chosen,
+.windows .chosen {
+  color: var(--accent);
+  background: var(--tint);
+}
+.sort-btn {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.sort-btn:hover {
+  color: var(--accent);
+}
+.advanced {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  align-items: end;
+  padding-top: 0;
+}
+.advanced select {
+  width: 100%;
+  min-width: 0;
+}
+.pager {
+  justify-content: flex-end;
+  padding: 10px 18px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+.segment-row {
+  padding: 0 18px 18px;
+}
+.directory td small {
+  display: block;
+  font-size: 11px;
+  margin-top: 4px;
+  color: var(--muted);
+}
+.directory .trim-text {
+  max-width: 300px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.directory .status-open {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 12%, transparent);
+}
+.directory .status-new {
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 12%, transparent);
+}
+.audit-detail,
+.audit-detail td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.audit-detail table {
+  table-layout: fixed;
+}
+.audit-detail td,
+.audit-detail th {
+  padding-inline: 6px;
+}
+.audit-detail p,
+.audit-detail table {
+  margin-top: 12px;
+}
+.form-stack {
+  display: grid;
+  gap: 14px;
+}

@@ -1,0 +1,397 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { check, Problem } from './store.mjs'
+
+const offices = [
+  'Los Angeles',
+  'San Diego',
+  'Inland Empire',
+  'Orange County',
+  'Concord',
+  'Sacramento',
+  'San Jose',
+  'Fort Worth',
+  'Arizona',
+]
+const classes = ['Probate', 'L&P', 'Lost Note', 'Contract', 'Commercial', 'Civil']
+const statuses = [
+  'Open',
+  'Unissued',
+  'Closed',
+  'Collection',
+  'In Claim',
+  'Informally Closed',
+  'Suspense Acct',
+  'Earned',
+  'No Bill',
+  'Favor',
+  'Direct Collection (Surety)',
+  'Bond Services',
+]
+const partyRoles = ['Principal', 'Obligee', 'Attorney', 'Law firm', 'Paralegal', 'Subagent']
+const fields = {
+  bond: 'number caseNumber status category type office surety court agent underwriter issued effective anniversary exonerated closed specialNotice principal obligee attorney paralegal subagent mailTo description dayFile',
+  party: 'name role phone email address company',
+  note: 'bondId text tag',
+  invoice: 'bondId number due issued description status batch',
+  entry: 'invoiceId kind date reference paidBy depositDate',
+  reference: 'kind name code category',
+}
+
+function string(value, label, limit = 500) {
+  check(
+    typeof value === 'string' && value.length <= limit && !value.includes('\0'),
+    'Invalid ' + label + '. Maximum ' + limit + ' characters.',
+  )
+  return value.trim()
+}
+
+function required(value, label) {
+  check(value, label + ' is required.')
+}
+
+function date(value, label, optional = false) {
+  if (optional && !value) return
+  check(
+    typeof value === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+      Number.isFinite(Date.parse(value)) &&
+      new Date(value).toISOString().slice(0, 10) === value,
+    'Enter a valid ' + label + ' date.',
+  )
+}
+
+function cents(value) {
+  return Math.round(value * 100)
+}
+
+function money(value, label, signed = false) {
+  check(
+    Number.isFinite(value) &&
+      Math.abs(value) < 1e13 &&
+      value === cents(value) / 100 &&
+      (signed || value >= 0),
+    'Invalid ' + label + '. Enter a dollar amount with up to two decimals.',
+  )
+  return value
+}
+
+function uniqueCode(store, old, row) {
+  const duplicate = store.db
+    .prepare(
+      `SELECT 1 FROM records
+    WHERE kind='reference' AND id!=? AND body->>'kind'=?
+    AND (upper(body->>'name')=upper(?) OR (upper(body->>'code')=upper(?) AND ?!=''))`,
+    )
+    .get(row.id, row.kind, row.name, row.code, row.code)
+  check(!duplicate, 'That name or code already exists.', 409)
+  if (old && (old.name !== row.name || old.kind !== row.kind || old.category !== row.category)) {
+    const key = { 'Bond type': 'type', Surety: 'surety', Court: 'court' }[old.kind]
+    const linked = store.db
+      .prepare("SELECT 1 FROM records WHERE kind='bond' AND body->>?=?")
+      .get(key, old.name)
+    check(!linked, 'This record is in use. Its name and classification cannot change.', 409)
+  }
+}
+
+function currentVersion(old, input) {
+  check(
+    input.updatedAt === old.updatedAt,
+    'This bond changed since you opened it. Refresh before saving.',
+    409,
+  )
+}
+
+function nextVersion(old) {
+  // Keep the version strictly increasing even for two writes in the same millisecond.
+  return new Date(Math.max(Date.now(), (Date.parse(old?.updatedAt) || 0) + 1)).toISOString()
+}
+
+function numberForInvoice(store) {
+  let next = store.db.prepare("SELECT count(*) AS n FROM records WHERE kind='invoice'").get().n + 10001
+  const used = store.db.prepare("SELECT 1 FROM records WHERE kind='invoice' AND upper(body->>'number')=?")
+  while (used.get('INV-' + next)) next++
+  return 'INV-' + next
+}
+
+function record(store, user, kind, input) {
+  check(input && typeof input === 'object' && !Array.isArray(input), 'Expected a record.')
+  check(Object.hasOwn(fields, kind), 'Unknown action.')
+  const old = input.id ? store.read(kind, input.id) : null
+  const row = { id: old?.id ?? randomUUID() }
+  for (const key of fields[kind].split(' ')) {
+    const max = key === 'text' ? 20000 : key === 'description' ? 4000 : 500
+    row[key] = string(input[key] ?? '', key, max)
+  }
+  let label = (old ? 'Updated ' : 'Created ') + kind
+  let target = row.name
+  let bondId = row.bondId
+  switch (kind) {
+    case 'bond': {
+      if (old) currentVersion(old, input)
+      if (row.status !== 'Unissued') required(row.number, 'Bond number')
+      required(row.caseNumber, 'Case number')
+      required(row.type, 'Bond type')
+      required(row.principal, 'Principal')
+      check(classes.includes(row.category), 'Choose a bond class.')
+      check(statuses.includes(row.status), 'Choose a bond status.')
+      check(offices.includes(row.office), 'Choose an office.')
+      check(old?.status !== 'Unissued' || row.status !== 'Open', 'Use Issue bond to open this record.')
+      for (const key of ['principal', 'obligee', 'attorney', 'paralegal', 'subagent']) {
+        if (row[key]) {
+          const party = store.read('party', row[key])
+          check(party.role.toLowerCase() === key, 'Choose a matching ' + key + ' record.')
+        }
+      }
+      for (const key of ['issued', 'effective', 'anniversary', 'exonerated', 'closed', 'specialNotice'])
+        date(row[key], key, true)
+      check(Array.isArray(input.flags) && input.flags.length <= 30, 'Invalid flags.')
+      row.flags = [...new Set(input.flags.map((value) => string(value, 'flag', 80)))]
+      row.amount = money(input.amount, 'bond amount')
+      row.premium = money(input.premium, 'premium')
+      check(
+        Number.isFinite(input.suretyPercent) && input.suretyPercent >= 0 && input.suretyPercent <= 100,
+        'Surety percentage must be between 0 and 100.',
+      )
+      row.suretyPercent = input.suretyPercent
+      row.updatedAt = nextVersion(old)
+      target = row.number || row.caseNumber
+      bondId = row.id
+      break
+    }
+    case 'party': {
+      required(row.name, 'Party name')
+      check(partyRoles.includes(row.role), 'Choose a party role.')
+      if (old && old.role !== row.role) {
+        const linked = store.db
+          .prepare(
+            `SELECT 1 FROM records WHERE kind='bond' AND ?
+          IN (body->>'principal',body->>'obligee',body->>'attorney',body->>'paralegal',body->>'subagent')`,
+          )
+          .get(old.id)
+        check(!linked, 'A party linked to a bond cannot change roles.', 409)
+      }
+      break
+    }
+    case 'reference': {
+      check(['Bond type', 'Court', 'Surety'].includes(row.kind), 'Unknown reference type.')
+      required(row.name, 'Name')
+      if (row.kind === 'Bond type') check(classes.includes(row.category), 'Choose a bond class.')
+      for (const [field, max] of [
+        ['term', 100],
+        ['lead', 3650],
+      ]) {
+        check(
+          Number.isInteger(input[field]) && input[field] >= 0 && input[field] <= max,
+          field + ' must be a whole number between 0 and ' + max + '.',
+        )
+        row[field] = input[field]
+      }
+      uniqueCode(store, old, row)
+      label = (old ? 'Updated ' : 'Created ') + row.kind.toLowerCase()
+      break
+    }
+    case 'note': {
+      const bond = store.read('bond', bondId)
+      check(!old || old.bondId === bondId, 'Notes cannot move between bonds.')
+      required(row.text, 'Note')
+      check(typeof input.pinned === 'boolean', 'Invalid pin setting.')
+      row.pinned = input.pinned
+      row.author = old?.author ?? user.name
+      row.at = old?.at ?? new Date().toISOString()
+      target = bond.number || bond.caseNumber
+      if (old && old.pinned !== row.pinned) label = row.pinned ? 'Pinned note' : 'Unpinned note'
+      break
+    }
+    case 'invoice': {
+      const bond = store.read('bond', bondId)
+      check(!old || old.status === 'Draft', 'Posted invoices are locked. Record an adjustment instead.', 409)
+      check(!old || old.bondId === bondId, 'Invoices cannot move between bonds.')
+      check(!bond.flags.includes('No invoice'), 'Invoicing is disabled on this bond.')
+      check(['Draft', 'Posted'].includes(row.status), 'Invalid invoice status.')
+      check(
+        ['Daily', 'Bi-monthly', 'Monthly', '120+ Daily', 'Email'].includes(row.batch),
+        'Invalid invoice batch.',
+      )
+      row.amount = money(input.amount, 'invoice amount')
+      required(row.amount, 'A positive invoice amount')
+      date(row.due, 'due')
+      date(row.issued, 'invoice')
+      row.number ||= old?.number || numberForInvoice(store)
+      target = row.number
+      if (row.status === 'Posted') label = 'Posted invoice'
+      break
+    }
+    case 'entry': {
+      check(!old, 'Ledger entries cannot be changed.', 409)
+      const invoice = store.read('invoice', row.invoiceId)
+      check(invoice.status === 'Posted', 'Post this invoice before recording a payment.')
+      check(['Receipt', 'Adjustment', 'Return premium'].includes(row.kind), 'Invalid ledger entry type.')
+      const adjustment = row.kind === 'Adjustment'
+      row.amount = money(input.amount, 'ledger amount', adjustment)
+      required(row.amount, 'A nonzero amount')
+      date(row.date, 'posting')
+      date(row.depositDate, 'deposit', true)
+      const prior = store.db.prepare(`SELECT body FROM records WHERE kind='entry' AND body->>'invoiceId'=?`)
+      let remaining = cents(invoice.amount)
+      for (const item of prior.iterate(invoice.id)) {
+        const entry = JSON.parse(item.body)
+        remaining += (entry.kind === 'Adjustment' ? 1 : -1) * cents(entry.amount)
+      }
+      check(adjustment || cents(row.amount) <= remaining, 'Amount exceeds the outstanding balance.', 409)
+      bondId = invoice.bondId
+      target = invoice.number
+      label = 'Recorded ' + row.kind.toLowerCase()
+      break
+    }
+  }
+  return store.save(user, kind, old, row, label, target, bondId)
+}
+
+function lifecycle(store, user, action, input) {
+  const old = store.read('bond', input.id)
+  currentVersion(old, input)
+  const bond = { ...old, updatedAt: nextVersion(old) }
+  const renewal = action === 'renew'
+  if (renewal) {
+    check(old.status === 'Open', 'Only open bonds can be renewed.', 409)
+    date(input.anniversary, 'anniversary')
+    check(input.anniversary > old.anniversary, 'Renewal must extend the current anniversary.')
+    bond.anniversary = input.anniversary
+    bond.premium = money(input.premium, 'renewal premium')
+  } else {
+    check(old.status === 'Unissued', 'Only unissued bonds may be issued.', 409)
+    required(old.number, 'Bond number')
+    date(input.issued, 'issue')
+    bond.issued = input.issued
+    bond.status = 'Open'
+  }
+  store.save(user, 'bond', old, bond, renewal ? 'Renewed bond' : 'Issued bond', bond.number, bond.id)
+  const issued = renewal
+    ? new Intl.DateTimeFormat('en-CA', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        timeZone: process.env.BOND_TIME_ZONE || 'America/Los_Angeles',
+      }).format(new Date())
+    : bond.issued
+  if (renewal) {
+    store.save(
+      user,
+      'renewal',
+      null,
+      {
+        id: randomUUID(),
+        bondId: bond.id,
+        date: issued,
+        premium: bond.premium,
+        anniversary: bond.anniversary,
+      },
+      'Recorded renewal',
+      bond.number,
+      bond.id,
+    )
+  }
+  if (!bond.flags.includes('No invoice')) {
+    required(bond.premium, 'A positive premium')
+    record(store, user, 'invoice', {
+      bondId: bond.id,
+      amount: bond.premium,
+      status: 'Draft',
+      issued,
+      due: renewal ? old.anniversary || issued : issued,
+      description: (renewal ? 'Renewal premium · ' : 'Initial premium · ') + bond.number,
+      batch: renewal ? 'Monthly' : 'Daily',
+    })
+  }
+  return bond.id
+}
+
+// Object storage may involve a remote endpoint. Never hold a SQLite write
+// transaction across network I/O. Commit metadata and its audit event together.
+async function upload(store, user, input) {
+  check(!input.id, 'Upload a new document instead of changing an existing file.', 409)
+  const bondId = string(input.bondId, 'bond ID', 128)
+  store.read('bond', bondId)
+  const name = string(input.name, 'file name', 240)
+  check(name && !/[\\/\x00-\x1f]/.test(name) && !['.', '..'].includes(name), 'Invalid file name.')
+  check(typeof input.base64 === 'string', 'Missing file contents.')
+  const content = Buffer.from(input.base64, 'base64')
+  check(
+    content.length && content.length <= 32 * 1024 * 1024 && content.toString('base64') === input.base64,
+    'Provide a non-empty file up to 32 MiB.',
+  )
+  const sha256 = createHash('sha256').update(content).digest('hex')
+  const file = {
+    id: randomUUID(),
+    bondId,
+    name,
+    sha256,
+    size: content.length,
+    author: user.name,
+    at: new Date().toISOString(),
+  }
+  const duplicate = store.db.prepare(
+    "SELECT 1 FROM records WHERE kind='document' AND body->>'bondId'=? AND body->>'sha256'=?",
+  )
+  const ensureNew = () =>
+    check(!duplicate.get(bondId, sha256), 'This file is already stored on the bond.', 409)
+  ensureNew()
+  await store.vault.put(file, content)
+  try {
+    return store.transaction(() => {
+      ensureNew()
+      return store.save(user, 'document', null, file, 'Uploaded document', file.name, bondId)
+    })
+  } catch (error) {
+    try {
+      await store.vault.remove(file)
+    } catch {
+      console.error('Unlinked encrypted object requires cleanup', file.id)
+    }
+    throw error
+  }
+}
+
+// One write lock spans validation, balance checks, any dependent records and all audit entries.
+export function perform(store, user, action, input) {
+  check(
+    typeof action === 'string' && input && typeof input === 'object' && !Array.isArray(input),
+    'Invalid request.',
+  )
+  if (action === 'document') {
+    check(['Administrator', 'Staff'].includes(user.role), 'This account has read-only access.', 403)
+    return upload(store, user, input)
+  }
+  return store.transaction(() => {
+    if (action === 'log') {
+      const bondId = string(input.bondId ?? '', 'bond ID')
+      if (bondId) store.read('bond', bondId)
+      store.audit(user, string(input.action, 'activity', 160), string(input.target ?? '', 'target', 4000), {
+        bondId,
+        source: 'client',
+      })
+      return ''
+    }
+    check(['Administrator', 'Staff'].includes(user.role), 'This account has read-only access.', 403)
+    if (action === 'renew' || action === 'issue') return lifecycle(store, user, action, input)
+    if (action === 'receipts') {
+      check(
+        Array.isArray(input.entries) && input.entries.length && input.entries.length <= 500,
+        'Include 1 to 500 receipts per batch.',
+      )
+      let firstId
+      for (const entry of input.entries) {
+        check(entry?.kind === 'Receipt', 'Only receipts can be posted together.')
+        const id = record(store, user, 'entry', entry)
+        firstId ??= id
+      }
+      store.audit(user, 'Posted receipt batch', input.entries.length + ' receipts', {
+        entityId: firstId,
+        entity: 'entry',
+      })
+      return firstId
+    }
+    if (!Object.hasOwn(fields, action)) throw new Problem('Unknown action.')
+    return record(store, user, action, input)
+  })
+}

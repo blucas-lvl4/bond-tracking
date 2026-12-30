@@ -1,0 +1,220 @@
+import Database from 'better-sqlite3-multiple-ciphers'
+import { subkey } from './keys.mjs'
+import { createVault } from './vault.mjs'
+import { isDeepStrictEqual } from 'node:util'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+
+const collections = {
+  bond: 'bonds',
+  party: 'parties',
+  note: 'notes',
+  invoice: 'invoices',
+  entry: 'entries',
+  reference: 'references',
+  document: 'documents',
+  renewal: 'renewals',
+}
+
+export class Problem extends Error {
+  constructor(message, status = 400) {
+    super(message)
+    this.status = status
+  }
+}
+
+export function check(condition, message, status) {
+  if (!condition) throw new Problem(message, status)
+}
+
+export class Store {
+  constructor(dir, seed, key) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    this.demo = !!seed
+    this.vault = createVault({ dir, key: subkey(key, this.demo, 'documents'), demo: this.demo })
+    this.db = new Database(join(dir, seed ? 'demo.sqlite' : 'bonds.sqlite'))
+    try {
+      this.db.pragma("cipher='chacha20'")
+      if (this.db.pragma('cipher', { simple: true }) !== 'chacha20')
+        throw new Error('Encrypted database unavailable.')
+      this.db.key(subkey(key, this.demo, 'database'))
+      this.db.prepare('SELECT count(*) FROM sqlite_master').get()
+    } catch (error) {
+      this.db.close()
+      throw error
+    }
+    this.db.exec(`
+      PRAGMA temp_store = MEMORY;
+      PRAGMA busy_timeout = 5000;
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = FULL;
+      PRAGMA recursive_triggers = ON;
+      CREATE TABLE IF NOT EXISTS records (
+        kind TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL CHECK (json_valid(body)),
+        PRIMARY KEY(kind,id)
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS record_number ON records(kind,upper(body->>'number'))
+        WHERE kind IN ('bond','invoice') AND body->>'number' != '';
+      CREATE INDEX IF NOT EXISTS ledger_by_invoice ON records(kind,body->>'invoiceId');
+      CREATE UNIQUE INDEX IF NOT EXISTS documents_by_bond_digest
+        ON records(body->>'bondId',body->>'sha256') WHERE kind='document';
+      CREATE TABLE IF NOT EXISTS audit(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL,
+        actorId TEXT NOT NULL, actor TEXT NOT NULL, source TEXT NOT NULL,
+        action TEXT NOT NULL, target TEXT NOT NULL, bondId TEXT NOT NULL,
+        entity TEXT NOT NULL, entityId TEXT NOT NULL,
+        changes TEXT NOT NULL CHECK(json_valid(changes))
+      );
+      CREATE INDEX IF NOT EXISTS history_by_bond ON audit(bondId,id);
+      CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit
+        BEGIN SELECT RAISE(ABORT, 'Audit history is append-only'); END;
+      CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit
+        BEGIN SELECT RAISE(ABORT, 'Audit history is append-only'); END;
+      CREATE TRIGGER IF NOT EXISTS records_no_delete BEFORE DELETE ON records
+        BEGIN SELECT RAISE(ABORT, 'Record deletion is disabled'); END;
+      CREATE TRIGGER IF NOT EXISTS ledger_no_update BEFORE UPDATE ON records
+        WHEN OLD.kind IN ('entry','renewal') OR (OLD.kind = 'invoice' AND OLD.body->>'status' = 'Posted')
+        BEGIN SELECT RAISE(ABORT, 'Posted items cannot be edited'); END;
+    `)
+    this.transaction(() => {
+      if (this.db.prepare('PRAGMA user_version').get().user_version) return
+      this.audit(
+        { id: 'system', name: 'System' },
+        seed ? 'Loaded sample data' : 'Created workspace',
+        'Bond Services',
+        { source: 'system' },
+      )
+      if (seed) {
+        const data = seed()
+        const insert = this.db.prepare('INSERT INTO records(kind,id,body) VALUES(?,?,?)')
+        for (const [kind, key] of Object.entries(collections)) {
+          for (const row of data[key] ?? []) insert.run(kind, row.id, JSON.stringify(row))
+        }
+        for (const event of (data.history ?? []).sort((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
+          this.audit({ id: 'sample:' + event.actor, name: event.actor }, event.action, event.target, {
+            at: event.at,
+            source: 'sample',
+            changes: event.changes,
+            bondId: event.bondId,
+          })
+        }
+      }
+      this.db.exec('PRAGMA user_version = 1')
+    })
+  }
+
+  transaction(fn) {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const result = fn()
+      this.db.exec('COMMIT')
+      return result
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  read(kind, id) {
+    check(typeof id === 'string' && id, 'Missing ' + kind + ' ID.')
+    const row = this.db.prepare('SELECT body FROM records WHERE kind=? AND id=?').get(kind, id)
+    check(row, 'Could not find that ' + kind + '.', 404)
+    return JSON.parse(row.body)
+  }
+
+  data(user) {
+    const data = { user, demo: this.demo }
+    for (const collection of Object.values(collections)) data[collection] = []
+    for (const row of this.db.prepare('SELECT kind,body FROM records ORDER BY rowid DESC').iterate()) {
+      data[collections[row.kind]].push(JSON.parse(row.body))
+    }
+    return data
+  }
+
+  // Expose only the keys used for reconciliation. Resolve pages in insertion
+  // order so later uploads cannot reorder existing page boundaries.
+  importIndex(user, offset) {
+    const size = 2000
+    const bonds = this.db
+      .prepare(
+        `SELECT id, body->>'number' AS number,
+        body->>'caseNumber' AS caseNumber FROM records
+        WHERE kind='bond' ORDER BY rowid LIMIT ? OFFSET ?`,
+      )
+      .all(size + 1, offset)
+    const documents = this.db
+      .prepare(
+        `SELECT id, body->>'bondId' AS bondId,
+        body->>'sha256' AS sha256 FROM records
+        WHERE kind='document' ORDER BY rowid LIMIT ? OFFSET ?`,
+      )
+      .all(size + 1, offset)
+    const next = bonds.length > size || documents.length > size ? offset + size : null
+    return { user, demo: this.demo, bonds: bonds.slice(0, size), documents: documents.slice(0, size), next }
+  }
+
+  recent(office) {
+    return this.db
+      .prepare(
+        `
+      SELECT a.id,a.actor,a.action,a.at,a.bondId,a.source
+      FROM audit a JOIN records r ON r.id=a.bondId AND r.kind='bond'
+      WHERE a.source IN ('server','sample') AND a.action NOT LIKE 'Viewed %'
+        AND (?='' OR r.body->>'office'=?)
+      ORDER BY a.id DESC LIMIT 6`,
+      )
+      .all(office, office)
+  }
+
+  history(bondId) {
+    const query = 'SELECT * FROM audit' + (bondId ? ' WHERE bondId=?' : '') + ' ORDER BY id DESC'
+    return this.db
+      .prepare(query)
+      .all(...(bondId ? [bondId] : []))
+      .map((row) => ({ ...row, changes: JSON.parse(row.changes) }))
+  }
+
+  audit(
+    user,
+    action,
+    target,
+    {
+      at = new Date().toISOString(),
+      bondId = '',
+      source = 'server',
+      entity = '',
+      entityId = '',
+      changes = {},
+    } = {},
+  ) {
+    this.db
+      .prepare(
+        `INSERT INTO audit(at,actorId,actor,source,action,target,bondId,entity,entityId,changes)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(at, user.id, user.name, source, action, target, bondId, entity, entityId, JSON.stringify(changes))
+  }
+
+  save(user, kind, old, next, action, target, bondId) {
+    const changes = {}
+    for (const field of new Set([...Object.keys(old ?? {}), ...Object.keys(next)])) {
+      if (!isDeepStrictEqual(old?.[field], next[field])) {
+        changes[field] = [old?.[field] ?? null, next[field] ?? null]
+      }
+    }
+    try {
+      const body = JSON.stringify(next)
+      if (old) {
+        this.db.prepare('UPDATE records SET body=? WHERE kind=? AND id=?').run(body, kind, next.id)
+      } else {
+        this.db.prepare('INSERT INTO records(kind,id,body) VALUES(?,?,?)').run(kind, next.id, body)
+      }
+    } catch (error) {
+      if (error.code === 'SQLITE_CONSTRAINT_UNIQUE')
+        throw new Problem('That ' + kind + ' number is already in use.', 409)
+      throw error
+    }
+    this.audit(user, action, target, { changes, bondId, entity: kind, entityId: next.id })
+    return next.id
+  }
+}

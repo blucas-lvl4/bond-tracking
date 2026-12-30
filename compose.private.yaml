@@ -1,0 +1,33 @@
+# Start separately from the synthetic demo. Credentials and keys must already exist.
+name: bond-tracking-private
+services:
+  app:
+    image: bond-services:private
+    build: .
+    ports:
+      - "127.0.0.1:${BOND_PORT:-4288}:3000"
+    volumes:
+      - records:/var/lib/bonds
+    secrets:
+      - storage_key
+      - user_directory
+    environment:
+      BOND_USERS_FILE: /run/secrets/user_directory
+      BOND_KEY_FILE: /run/secrets/storage_key
+      BOND_TIME_ZONE: ${BOND_TIME_ZONE:-America/Los_Angeles}
+      BOND_S3_BUCKET: ${BOND_S3_BUCKET:-}
+      BOND_S3_REGION: ${BOND_S3_REGION:-}
+      BOND_S3_ENDPOINT: ${BOND_S3_ENDPOINT:-}
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+secrets:
+  storage_key:
+    file: ${BOND_KEY_FILE:?Set the path to the storage key file}
+  user_directory:
+    file: ${BOND_USERS_FILE:?Set the path to the user directory JSON}
+volumes:
+  records:

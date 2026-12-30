@@ -1,0 +1,171 @@
+import { createServer } from 'node:http'
+import { readFileSync } from 'node:fs'
+import { extname, resolve, sep } from 'node:path'
+import { perform } from './actions.mjs'
+import { check, Problem } from './store.mjs'
+
+const mime = {
+  '.js': 'text/javascript',
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.json': 'application/json',
+}
+const anonymous = { id: 'anonymous', name: 'Anonymous' }
+const jsonLimit = 44 * 1024 * 1024
+
+function json(res, status, body) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
+  res.end(JSON.stringify(body))
+}
+
+async function readJson(req) {
+  check(/^application\/json(?:\s*;.*)?$/i.test(req.headers['content-type'] ?? ''), 'Send JSON data.', 415)
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    check(size <= jsonLimit, 'Request too large.', 413)
+    chunks.push(chunk)
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch {
+    throw new Problem('Invalid JSON.')
+  }
+}
+
+function staticFile(path, res, dir) {
+  // Never serve the project root, a database file, or user uploads as active content.
+  if (path === '/favicon.ico' || /^\/apple-touch-icon(?:-[\da-z-]+)?\.png$/.test(path)) {
+    res.writeHead(302, { Location: '/shield.svg' })
+    return res.end()
+  }
+  const root = resolve(dir)
+  const file = resolve(root, '.' + (extname(path) ? path : '/index.html'))
+  const type = mime[extname(file)]
+  check(file.startsWith(root + sep) && type, 'File not found.', 404)
+  let bytes
+  try {
+    bytes = readFileSync(file)
+  } catch {
+    throw new Problem(
+      file === resolve(root, 'index.html')
+        ? 'Web build not found. Run npm run build.'
+        : 'Static resource not found (' + extname(file) + ').',
+      404,
+    )
+  }
+  res.writeHead(200, { 'Content-Type': type })
+  res.end(bytes)
+}
+
+export function app(store, authenticate, dist = 'dist') {
+  return createServer(async (req, res) => {
+    let user = anonymous
+    let route = 'request'
+    let attempted = ''
+    let bondId = ''
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Referrer-Policy', 'same-origin')
+    res.setHeader('X-Frame-Options', 'DENY')
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; connect-src 'self' wss:; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    )
+    try {
+      const url = new URL(req.url, 'http://localhost')
+      route = url.pathname
+      if (route === '/health' && req.method === 'GET') return json(res, 200, { ok: true })
+      if (route.startsWith('/api/')) {
+        const site = req.headers['sec-fetch-site']
+        check(!site || site === 'same-origin' || site === 'none', 'Cross-origin request blocked.', 403)
+      }
+      user = (await authenticate(req.headers.authorization)) || anonymous
+      if (user === anonymous) {
+        res.setHeader('WWW-Authenticate', 'Basic realm="Bond Services", charset="UTF-8"')
+        throw new Problem('Sign in to Bond Services.', 401)
+      }
+      if (route === '/api/action' && req.method === 'POST') {
+        const body = await readJson(req)
+        const candidate =
+          body?.payload?.bondId || (['bond', 'issue', 'renew'].includes(body?.action) && body?.payload?.id)
+        if (typeof candidate === 'string' && candidate.length < 128) bondId = candidate
+        if (typeof body?.action === 'string' && /^[a-z]{1,32}$/.test(body.action)) attempted = body.action
+        const id = await perform(store, user, body?.action, body?.payload)
+        return json(res, 200, { id })
+      }
+      check(['GET', 'HEAD'].includes(req.method), 'Method not allowed.', 405)
+      if (route === '/api/import-index') {
+        const raw = url.searchParams.get('offset') || '0'
+        check(/^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)), 'Invalid offset.')
+        const offset = Number(raw)
+        store.audit(user, 'Read migration index', 'Offset ' + offset)
+        return json(res, 200, store.importIndex(user, offset))
+      }
+      if (route === '/api/data') {
+        store.audit(user, 'Viewed workspace', 'Bond Services')
+        return json(res, 200, store.data(user))
+      }
+      if (route === '/api/recent') {
+        const office = url.searchParams.get('office') || ''
+        check(office.length <= 120, 'Invalid office.')
+        store.audit(user, 'Viewed recent activity', office || 'All offices')
+        return json(res, 200, store.recent(office))
+      }
+      if (route === '/api/audit') {
+        bondId = url.searchParams.get('bondId') || ''
+        check(bondId.length <= 128, 'Invalid bond ID.')
+        const bond = bondId && store.read('bond', bondId)
+        store.audit(user, 'Viewed audit log', bond ? bond.number || bond.caseNumber : 'All records', {
+          bondId,
+        })
+        return json(res, 200, store.history(bondId))
+      }
+      const match = route.match(/^\/api\/documents\/([a-z0-9-]+)$/i)
+      if (match) {
+        const file = store.read('document', match[1])
+        bondId = file.bondId
+        const content = await store.vault.get(file)
+        check(content, 'File not found.', 404)
+        store.audit(user, 'Downloaded document', file.name, {
+          bondId: file.bondId,
+          entity: 'document',
+          entityId: file.id,
+        })
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream',
+          'Content-Disposition':
+            "attachment; filename*=UTF-8''" +
+            encodeURIComponent(file.name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16)),
+        })
+        return res.end(content)
+      }
+      check(!route.startsWith('/api/'), 'Unknown endpoint.', 404)
+      if (extname(route) === '.html' || !extname(route))
+        store.audit(user, 'Opened application', 'Bond Services')
+      staticFile(route, res, dist)
+    } catch (error) {
+      const status = error instanceof Problem ? error.status : 500
+      if (status === 500) console.error('Request failed:', error.code || error.name)
+      const message = status === 500 ? 'Unable to complete this operation.' : error.message
+      try {
+        if (status === 401) {
+          if (req.headers.authorization) store.audit(anonymous, 'Failed sign-in', 'Bond Services')
+        } else {
+          store.audit(user, 'Rejected ' + (attempted || 'request'), message, { bondId: bondId.slice(0, 128) })
+        }
+      } catch {
+        console.error('Failed to record rejected request.')
+      }
+      if (!res.headersSent) json(res, status, { error: message })
+      else res.destroy()
+    }
+  })
+}
