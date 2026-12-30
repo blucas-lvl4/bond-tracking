@@ -1,4 +1,5 @@
-import type { Bond, Party, Data, Invoice, Entry } from './types'
+import type { Bond, CommissionRule, Party, Data, Invoice, Entry } from './types'
+import { estimateCommission, flatCommission } from './profileTypes.ts'
 
 const calendar = new Intl.DateTimeFormat('en-US', {
   month: 'short',
@@ -28,6 +29,7 @@ export const commissionDefaults = {
   category: '',
   underwriter: '',
   byCounty: false,
+  employeeRates: false,
   rate: '10',
   basis: 'Post Date',
   format: 'Standard',
@@ -36,6 +38,8 @@ export const commissionDefaults = {
 export type Filters = typeof commissionDefaults
 type Books = {
   bonds: Bond[]
+  renewals?: Data['renewals']
+  bills?: { invoice: Invoice }[]
   posted: { bond: Bond; invoice: Invoice; entries: Entry[] }[]
   parties: Map<string, Party>
 }
@@ -85,6 +89,70 @@ function courtAssignments(bonds: Bond[]) {
   return owners
 }
 
+function employeeIndex(rules: CommissionRule[]) {
+  const normalize = (text = '') => text.trim().replace(/\s+/g, ' ').toLowerCase()
+  const staff = new Map<string, CommissionRule | null>()
+  const assignments = new Map<string, CommissionRule | null>()
+  function index(map: typeof staff, key: string, rule: CommissionRule) {
+    if (!key) return
+    // An ambiguous name, code or court must never pick an arbitrary employee.
+    map.set(key, map.has(key) && map.get(key) !== rule ? null : rule)
+  }
+  for (const rule of rules) {
+    index(staff, normalize(rule.name), rule)
+    index(staff, normalize(rule.code), rule)
+    for (const row of rule.courts) index(assignments, row.courtId, rule)
+  }
+  const find = (label: string) => staff.get(normalize(label))
+  return {
+    find,
+    assignedTo(courtId: string) {
+      const rule = assignments.get(courtId)
+      if (!rule) return ''
+      if (find(rule.name) === rule) return rule.name
+      return find(rule.code) === rule ? rule.code : ''
+    },
+  }
+}
+
+// Renewing overwrites the current bond premium. Recover the issue amount once,
+// even when this report's date range excludes the bond's first renewal.
+function renewalHistory(renewals: Data['renewals'], invoices: Invoice[]) {
+  const byBond = new Map<string, Data['renewals']>()
+  const seen = new Set<string>()
+  for (const row of renewals) {
+    if (seen.has(row.id)) continue
+    seen.add(row.id)
+    if (!byBond.has(row.bondId)) byBond.set(row.bondId, [])
+    byBond.get(row.bondId)!.push(row)
+  }
+  const bills = new Map<string, Invoice[]>()
+  for (const row of invoices) {
+    if (!byBond.has(row.bondId)) continue
+    if (!bills.has(row.bondId)) bills.set(row.bondId, [])
+    bills.get(row.bondId)!.push(row)
+  }
+  return (bond: Bond) => {
+    const rows = byBond.get(bond.id) ?? []
+    if (!rows.length) return { rows, original: bond.premium }
+    rows.sort((a, b) => a.date.localeCompare(b.date) || a.anniversary.localeCompare(b.anniversary))
+    const first = rows[0]
+    if (first.previousPremium != null) return { rows, original: first.previousPremium }
+    // Older demo records have no previousPremium. Prefer the new-bond invoice,
+    // otherwise accept one unambiguous issue-day premium from the demo fixtures.
+    const sameDay = (bills.get(bond.id) ?? []).filter((inv) => inv.issued === bond.issued)
+    const initial = sameDay.filter(
+      (inv) => inv.ledgerCode === '1' || /^Initial premium\b/i.test(inv.description),
+    )
+    const candidates = initial.length
+      ? initial
+      : sameDay.filter(
+          (inv) => first.date !== bond.issued && !inv.ledgerCode && inv.description === bond.description,
+        )
+    return { rows, original: candidates.length === 1 ? candidates[0].amount : undefined }
+  }
+}
+
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 export const usd = (value: number) => currency.format(value / 100)
 type Line = {
@@ -97,6 +165,7 @@ type Line = {
   estimate: number
   status?: 'Paid' | 'Unpaid' | 'Incomplete'
 }
+
 const newTotals = () => ({ count: 0, base: 0, estimate: 0, Paid: 0, Unpaid: 0, Incomplete: 0 })
 export type Totals = ReturnType<typeof newTotals>
 
@@ -106,12 +175,14 @@ export function buildCommissionReport(
   from: string,
   to: string,
   f: Filters,
-  data: Pick<Data, 'demo' | 'staging' | 'references'>,
+  data: Pick<Data, 'demo' | 'staging' | 'references' | 'commissionRules'> &
+    Partial<Pick<Data, 'invoices' | 'renewals'>>,
 ) {
   if (!data.demo || data.staging) throw new Error('Commission reports require the sample workspace.')
   const cash = name === agent || name === payments
   const surety = name === payments
-  const basis = cash ? f.basis : 'Issue date'
+  const employees = !cash && f.employeeRates ? employeeIndex(data.commissionRules ?? []) : undefined
+  const basis = cash ? f.basis : employees ? 'Issue or renewal date' : 'Issue date'
   const deposit = cash && basis === 'Bank Deposit Date'
   const rate = Number(f.rate)
   const error =
@@ -123,8 +194,13 @@ export function buildCommissionReport(
   const courts = new Map(data.references.filter((r) => r.kind === 'Court').map((r) => [r.name, r]))
   const county = (b: Bond) => courts.get(b.court)?.county?.trim() || counties.get(b.court) || 'Unknown'
   const owners = name === assigned ? courtAssignments(bonds) : undefined
-  const writerFor = (b: Bond) =>
-    owners ? courts.get(b.court)?.underwriter?.trim() || owners.get(b.court) || '' : b.underwriter
+  const writerFor = (b: Bond) => {
+    if (!owners) return b.underwriter
+    const court = courts.get(b.court)
+    return (
+      court?.underwriter?.trim() || (court && employees?.assignedTo(court.id)) || owners.get(b.court) || ''
+    )
+  }
   const fieldValue = (b: Bond, key: Field) =>
     key === 'county' ? county(b) : key === 'underwriter' ? writerFor(b) : b[key]
   const matches = (b: Bond) => filters.every((key) => !f[key] || f[key] === fieldValue(b, key))
@@ -143,33 +219,23 @@ export function buildCommissionReport(
     ].sort(),
   }))
   const lines: Line[] = []
+  const inRange = (when: string) => !!when && (!from || when >= from) && (!to || when <= to)
   function add(
     b: Bond,
     group: string,
     when: string,
     detail: string[],
-    dollars: number,
-    percent: number,
+    { base, rate, estimate }: ReturnType<typeof flatCommission>,
     status?: Line['status'],
   ) {
-    if (error || !when || (from && when < from) || (to && when > to)) return
-    // Round each line to cents before adding it to the group and report totals.
-    const base = Math.round(dollars * 100)
-    const basisPoints = Math.round(percent * 100)
-    const estimate = Math.round((base * basisPoints) / 10000)
+    if (error || !inRange(when)) return
     lines.push({
       id: b.id,
       group: group || 'Unassigned',
       when,
-      cells: [
-        b.number || 'Case ' + b.caseNumber,
-        ...detail,
-        usd(base),
-        basisPoints / 100 + '%',
-        usd(estimate),
-      ],
+      cells: [b.number || 'Case ' + b.caseNumber, ...detail, usd(base), rate + '%', usd(estimate)],
       base,
-      rate: basisPoints / 100,
+      rate,
       estimate,
       status,
     })
@@ -218,8 +284,7 @@ export function buildCommissionReport(
           byWriter ? b.underwriter : payee || '',
           when,
           [payee || 'Unassigned', ...writer, invoice.number, ...extra],
-          entry.amount,
-          surety ? (entry.checkPercent ?? b.suretyPercent) : rate,
+          flatCommission(entry.amount, surety ? (entry.checkPercent ?? b.suretyPercent) : rate),
           surety ? status : undefined,
         )
       }
@@ -231,20 +296,69 @@ export function buildCommissionReport(
         ? ['Issued', 'Agent', 'County', 'Court', 'Type']
         : ['Issued', owners ? 'Assigned underwriter' : 'Underwriter', 'Court', 'Type', 'Surety']
     method = 'The sample rate applies once to each issued bond’s premium.'
+    const history =
+      employees &&
+      renewalHistory(
+        books.renewals ?? data.renewals ?? [],
+        books.bills?.map((r) => r.invoice) ?? data.invoices ?? books.posted.map((r) => r.invoice),
+      )
+    if (employees) {
+      detail = ['Date', 'Event', ...detail.slice(1), 'Rate source']
+      method =
+        'Each issue and renewal uses its own date and premium with current rates. Court rates override employee defaults. Missing rates or ambiguous names and codes use the fallback on the full premium. BS uses premium less the rounded surety share.'
+    }
     if (name === sales) method += ' Missing counties use sample labels for the demo courts.'
-    if (owners)
-      method +=
-        ' Courts without a listed underwriter use the most frequent writer on issued bonds in the selected offices. Ties are alphabetical. Unassigned courts are excluded.'
+    if (owners) {
+      method += employees
+        ? ' Assignment uses the listed underwriter, then a unique employee court assignment, then the most frequent writer in the selected offices.'
+        : ' Courts without a listed underwriter use the most frequent writer on issued bonds in the selected offices.'
+      method += ' Ties are alphabetical. Unassigned courts are excluded.'
+    }
+    let omitted = 0
     for (const b of bonds) {
       const underwriter = writerFor(b)
-      if (b.status === 'Unissued' || (owners && !underwriter) || !matches(b)) continue
+      if (!b.issued || b.status === 'Unissued' || (owners && !underwriter) || !matches(b)) continue
       const group = name === sales ? (f.byCounty ? county(b) : b.agent) : underwriter
       const fields =
         name === sales
           ? [b.agent || 'Unassigned', county(b), b.court, b.type]
           : [underwriter || 'Unassigned', b.court, b.type, b.surety]
-      add(b, group, b.issued, [date(b.issued), ...fields], b.premium, rate)
+      if (!employees || !history) {
+        add(b, group, b.issued, [date(b.issued), ...fields], flatCommission(b.premium, rate))
+        continue
+      }
+      const rule = employees.find(name === sales ? b.agent : underwriter)
+      const courtId = courts.get(b.court)?.id
+      const court = rule?.courts.find((row) => row.courtId === courtId)
+      function addEvent(when: string, premium: number, renewal: boolean) {
+        if (!inRange(when)) return
+        const surety = flatCommission(premium, b.suretyPercent)
+        const retained = (surety.base - surety.estimate) / 100
+        const result = rule && estimateCommission(rule, { premium, retained, renewal, courtId })
+        const override = renewal ? court?.renewalPercent : court?.newPercent
+        const source = result
+          ? (override != null ? 'Court' : 'Employee') +
+            (rule?.commissionType === '% of BS Commission' ? ' · BS' : ' · premium')
+          : 'Fallback · premium'
+        add(
+          b,
+          group,
+          when,
+          [date(when), renewal ? 'Renewal' : 'New', ...fields, source],
+          result ?? flatCommission(premium, rate),
+        )
+      }
+      const { original, rows } = history(b)
+      if (original != null) addEvent(b.issued, original, false)
+      else if (inRange(b.issued)) omitted++
+      for (const renewal of rows) addEvent(renewal.date, renewal.premium, true)
     }
+    if (omitted)
+      method +=
+        ' The report omits ' +
+        omitted +
+        (omitted === 1 ? ' issue' : ' issues') +
+        ' without a verifiable original premium.'
   }
 
   lines.sort(
@@ -263,13 +377,15 @@ export function buildCommissionReport(
     groups.set(line.group, subtotal)
   }
   const amount = surety ? 'Sample payment' : 'Sample commission'
-  const base = cash ? 'Receipts' : 'Premium'
+  const base = cash ? 'Receipts' : employees ? 'Base' : 'Premium'
   const scope = [
     'Sample',
     basis,
     ...filters.filter((k) => f[k]).map((k) => fields[k][0] + ' ' + f[k]),
     'Grouped by ' + grouping.toLowerCase(),
-    surety ? f.format + ' · ' + (f.status || 'All statuses') : error || rate + '% rate',
+    surety
+      ? f.format + ' · ' + (f.status || 'All statuses')
+      : error || (employees ? 'Employee rates · ' + rate + '% fallback' : rate + '% rate'),
   ].join(' · ')
   return {
     scope,
@@ -285,7 +401,7 @@ export function buildCommissionReport(
     total: usd(total.estimate) + (surety ? ' estimated payments' : ' estimated commissions'),
     summaryColumns: [
       grouping,
-      cash ? 'Entries' : 'Bonds',
+      cash ? 'Entries' : employees ? 'Transactions' : 'Bonds',
       base,
       ...(surety ? ['Paid', 'Unpaid', 'Incomplete'] : []),
       amount,

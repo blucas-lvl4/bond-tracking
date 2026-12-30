@@ -1,3 +1,5 @@
+import { canEditParty } from './common'
+import { bondStatuses } from './codeTables'
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -38,7 +40,6 @@ import {
 import {
   classes,
   roles,
-  statuses,
   type Audit,
   type Bond,
   type Context,
@@ -416,7 +417,7 @@ function PartyEditor({
                   })
                 }
               >
-                <Choices values={roles} />
+                <Choices values={roles.filter((r) => canEditParty(ctx.data, r))} />
               </select>
             </label>
             <label className="field">
@@ -492,7 +493,7 @@ function PartyEditor({
 
 export function Parties(ctx: Context) {
   const { data, office, openBond, log } = ctx
-  const canEdit = can(data, 'parties.edit')
+  const editableRoles = roles.filter((r) => canEditParty(data, r))
   const [q, setQuery] = useState('')
   const [role, setRole] = useState('')
   const [activeFilter, setActiveFilter] = useState('')
@@ -599,8 +600,8 @@ export function Parties(ctx: Context) {
             {office || 'All offices'}
           </div>
         </div>
-        {canEdit && (
-          <button className="btn primary" onClick={() => startEdit(emptyParty(role || 'Principal'))}>
+        {editableRoles.length > 0 && (!role || editableRoles.includes(role)) && (
+          <button className="btn primary" onClick={() => startEdit(emptyParty(role || editableRoles[0]))}>
             <UserPlus size={17} /> Add party
           </button>
         )}
@@ -796,7 +797,7 @@ export function Parties(ctx: Context) {
               ))}
             </Section>
           </div>
-          {canEdit && !selectedParty.readOnly && (
+          {canEditParty(data, selectedParty.role) && !selectedParty.readOnly && (
             <div className="bs-foot">
               <button className="btn primary" onClick={() => startEdit(selectedParty)}>
                 <Pencil size={15} /> Edit party
@@ -805,7 +806,7 @@ export function Parties(ctx: Context) {
           )}
         </Layer>
       )}
-      {canEdit && edit && !edit.readOnly && (
+      {edit && canEditParty(data, edit.role) && !edit.readOnly && (
         <PartyEditor
           ctx={ctx}
           initial={edit}
@@ -945,7 +946,7 @@ function BondEditor({
   const [busy, setBusy] = useState(false)
   const dirty = JSON.stringify(b) !== JSON.stringify(base)
   const refs = ctx.data.references
-  const canAddParty = can(ctx.data, 'parties.edit')
+
   const activeOffices = officeNames(ctx.data, true)
   const canIssue = can(ctx.data, 'bonds.issue')
   const id = useId()
@@ -1050,7 +1051,7 @@ function BondEditor({
   const parties = useMemo(() => [...ctx.data.parties].sort(byName), [ctx.data.parties])
   const types = refs.filter((r) => r.kind === 'Bond type' && r.category === b.category)
   const term = types.find((r) => r.name === b.type)?.term
-  const statusOptions = statuses.filter(
+  const statusOptions = bondStatuses(ctx.data, base.status).filter(
     (s) => s !== 'Open' || base.status === 'Open' || (base.status !== 'Unissued' && canIssue),
   )
   const dates = [
@@ -1117,7 +1118,12 @@ function BondEditor({
               </label>
               <label className="field">
                 Office *
-                <select value={b.office} required onChange={(e) => setBond({ ...b, office: e.target.value })}>
+                <select
+                  value={b.office}
+                  disabled={!!b.id && !can(ctx.data, 'bonds.move')}
+                  required
+                  onChange={(e) => setBond({ ...b, office: e.target.value })}
+                >
                   <Choices values={activeOffices} current={base.id ? base.office : undefined} />
                 </select>
               </label>
@@ -1166,6 +1172,7 @@ function BondEditor({
                   {kind}
                   <input
                     list={id + field}
+                    readOnly={field === 'surety' && !!b.id && !can(ctx.data, 'bonds.share')}
                     value={b[field]}
                     maxLength={200}
                     onChange={(e) => setBond({ ...b, [field]: e.target.value })}
@@ -1183,6 +1190,7 @@ function BondEditor({
                 Agent
                 <input
                   value={b.agent}
+                  list={id + '-agents'}
                   maxLength={120}
                   onChange={(e) => setBond({ ...b, agent: e.target.value })}
                 />
@@ -1191,11 +1199,29 @@ function BondEditor({
                 Underwriter
                 <input
                   value={b.underwriter}
+                  list={id + '-underwriters'}
+                  readOnly={!!b.id && !can(ctx.data, 'bonds.writer')}
                   maxLength={120}
                   onChange={(e) => setBond({ ...b, underwriter: e.target.value })}
                 />
               </label>
             </div>
+            <datalist id={id + '-agents'}>
+              {ctx.data.staffNames?.map((p) => (
+                <option key={p.code} value={p.name}>
+                  {p.code}
+                </option>
+              ))}
+            </datalist>
+            <datalist id={id + '-underwriters'}>
+              {ctx.data.staffNames
+                ?.filter((p) => p.underwriter)
+                .map((p) => (
+                  <option key={p.code} value={p.name}>
+                    {p.code}
+                  </option>
+                ))}
+            </datalist>
             <div className="bs-flags">
               {[...new Set([...flags, ...b.flags])].map((f) => (
                 <label key={f}>
@@ -1230,7 +1256,7 @@ function BondEditor({
                       value={b[field]}
                       onChange={(value) => setBond({ ...b, [field]: value })}
                     />
-                    {canAddParty && (
+                    {canEditParty(ctx.data, role) && (
                       <button
                         type="button"
                         className="btn"
@@ -1286,6 +1312,7 @@ function BondEditor({
                     inputMode="decimal"
                     min="0"
                     max={field === 'suretyPercent' ? 100 : undefined}
+                    readOnly={field === 'suretyPercent' && !!b.id && !can(ctx.data, 'bonds.share')}
                     step="0.01"
                     defaultValue={b[field] || (b.legacy && hasValue(b, field) ? 0 : '')}
                     placeholder={hasValue(b, field) ? '0.00' : 'Unknown'}
@@ -1379,7 +1406,7 @@ function BondEditor({
           )}
         </div>
       </form>
-      {canAddParty && newContact && (
+      {newContact && canEditParty(ctx.data, links.find(([field]) => field === newContact)![1]) && (
         <PartyEditor
           initial={emptyParty(links.find(([field]) => field === newContact)![1])}
           ctx={ctx}
@@ -2117,7 +2144,8 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
   const { data, billing, close, log, results } = ctx
   const canEdit = can(data, 'bonds.edit')
   const canEditNotes = can(data, 'notes.edit')
-  const canEditParties = can(data, 'parties.edit')
+  const canAddNotes = can(data, 'notes.add')
+
   const canViewBilling = can(data, 'billing.read')
   const canViewFiles = can(data, 'files.read')
   const canViewHistory = can(data, 'audit.read')
@@ -2268,7 +2296,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
       title="Notes"
       icon={<NotebookPen />}
       action={
-        canEditNotes && (
+        canAddNotes && (
           <button
             className="btn small"
             onClick={() => {
@@ -2561,7 +2589,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                 title={role}
                 action={
                   p &&
-                  canEditParties &&
+                  canEditParty(data, p.role) &&
                   !p.readOnly && (
                     <button
                       className="bs-link"
@@ -2772,8 +2800,10 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
           }}
         />
       )}
-      {canEditNotes && note && <NoteEditor ctx={ctx} initial={note} close={() => setNote(null)} />}
-      {canEditParties && contact && !contact.readOnly && (
+      {note && (note.id ? canEditNotes : canAddNotes) && (
+        <NoteEditor ctx={ctx} initial={note} close={() => setNote(null)} />
+      )}
+      {contact && canEditParty(data, contact.role) && !contact.readOnly && (
         <PartyEditor
           ctx={ctx}
           initial={contact}

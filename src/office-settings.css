@@ -1,0 +1,215 @@
+.office-settings {
+  container: office-settings / inline-size;
+}
+.office-settings details {
+  border-top: 1px solid var(--line);
+}
+.office-settings summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  padding: 13px 2px;
+  list-style: none;
+  font-weight: 550;
+}
+.office-settings summary::-webkit-details-marker {
+  display: none;
+}
+.office-settings summary > span {
+  min-width: 0;
+  flex: 1;
+}
+.office-settings summary svg,
+.office-settings summary:hover,
+.office-settings details[open] summary {
+  color: var(--accent);
+}
+.office-settings details[open] .office-chevron {
+  transform: rotate(180deg);
+}
+.office-settings summary small,
+.office-messages td small {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+  margin-top: 2px;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.office-fields,
+.office-city {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.office-settings details > .office-fields {
+  padding: 2px 2px 17px;
+}
+.office-fields > button {
+  justify-self: start;
+}
+.office-city {
+  grid-template-columns: 2fr minmax(100px, 1fr) minmax(126px, 1fr);
+}
+.office-fields textarea {
+  resize: vertical;
+  width: 100%;
+}
+.office-logo {
+  display: flex;
+  gap: 8px;
+  align-self: end;
+  align-items: center;
+  min-height: 39px;
+  font-size: 13px;
+  color: var(--accent);
+}
+.office-logo img {
+  max-width: 42%;
+  max-height: 56px;
+  object-fit: contain;
+}
+.office-logo-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.office-logo-actions small {
+  color: var(--muted);
+}
+.office-logo-actions span {
+  flex-basis: 100%;
+  font-size: 12px;
+}
+.office-upload {
+  position: relative;
+  overflow: hidden;
+}
+.office-upload:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.office-upload input[type='file'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.office-recipients > div {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+.office-recipients .field {
+  flex: 1;
+  min-width: 0;
+}
+.office-recipients ul {
+  display: flex;
+  flex-wrap: wrap;
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  gap: 6px;
+}
+.office-recipients li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--tint);
+  color: var(--accent);
+  padding: 2px 3px 2px 10px;
+  border-radius: 13px;
+  font-size: 12px;
+  max-width: 100%;
+}
+.office-recipients li button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.office-recipients li button:hover,
+.office-messages .icon-btn:hover:not(:disabled) {
+  color: var(--red);
+  background: var(--soft);
+}
+.office-messages {
+  table-layout: fixed;
+}
+.office-messages tr:has(button) {
+  cursor: auto;
+}
+.office-messages :is(th, td) {
+  padding: 8px 4px;
+  white-space: normal;
+}
+.office-messages th:nth-child(2) {
+  width: 80px;
+}
+.office-messages th:last-child {
+  width: 120px;
+  text-align: right;
+  padding-right: 10px;
+}
+.office-messages tbody + tbody {
+  border-top: 1px solid var(--line);
+}
+.office-messages .status-open {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 12%, transparent);
+}
+.office-messages td[colspan] {
+  background: var(--panel);
+  padding-block: 12px 18px;
+}
+@container office-settings (max-width: 450px) {
+  .office-city {
+    grid-template-columns: 1fr 1fr;
+  }
+  .office-city > :first-child {
+    grid-column: 1/-1;
+  }
+  .office-messages .btn svg {
+    display: none;
+  }
+  .office-messages th:last-child {
+    width: 98px;
+  }
+}
+@container office-settings (max-width: 320px) {
+  .office-messages thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .office-messages,
+  .office-messages tbody {
+    display: block;
+  }
+  .office-messages tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+  }
+  .office-messages td {
+    border-bottom: 0;
+  }
+  .office-messages td:last-child {
+    grid-column: 1/-1;
+  }
+  .office-messages .btn svg {
+    display: block;
+  }
+}

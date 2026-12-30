@@ -11,16 +11,7 @@ import {
   Search,
   X,
 } from 'lucide-react'
-import {
-  classes,
-  roles,
-  statuses,
-  type Audit,
-  type Bond,
-  type Context,
-  type Data,
-  type Reference,
-} from './types'
+import { classes, roles, type Audit, type Bond, type Context, type Data, type Reference } from './types'
 import {
   accountStatusFor,
   accountStatuses,
@@ -49,6 +40,7 @@ import {
 } from './demoSearch'
 import { ReferenceFields } from './RecordFields'
 import permissions from './permissions.json'
+import { bondStatuses } from './codeTables'
 import './directory.css'
 
 export function Dialog({
@@ -528,7 +520,7 @@ export function Directory({
               onChange={(e) => update('query', e.target.value)}
             />
           </label>
-          {!renewals && select('status', 'All statuses', statuses)}
+          {!renewals && select('status', 'All statuses', bondStatuses(data))}
           {select('category', 'All classes', classes)}
           {scenarios.length > 0 && select('scenario', 'All scenarios', scenarios)}
           <button
@@ -781,7 +773,7 @@ export function Directory({
 type Event = Audit
 const display = (v: unknown) =>
   typeof v === 'object' && v ? JSON.stringify(v) : v == null || v === '' ? '—' : String(v)
-const adminEvents = ['adminuser', 'adminrole', 'adminoffice']
+const adminEvents = ['adminuser', 'adminrole', 'adminoffice', 'admincode']
 function displayChange(data: Data, event: Event, field: string, value: unknown) {
   if (!data.admin || !adminEvents.includes(event.entity) || value == null) return display(value)
   const choices =
@@ -813,24 +805,33 @@ const changeLabels: Record<string, string> = {
 }
 export function AuditLog(ctx: AuditContext) {
   if (!can(ctx.data, 'audit.read')) return null
-  return <AuditEvents key={ctx.data.access?.id} {...ctx} />
+  return <AuditEvents key={JSON.stringify(ctx.data.access)} {...ctx} />
 }
 function AuditEvents({ openBond, log, data, accessHistory }: AuditContext) {
   const [events, set] = useState<Event[]>([]),
     [search, query] = useState(''),
     [actor, filter] = useState(''),
-    [category, selectCategory] = useState(data.admin && accessHistory ? 'access' : ''),
+    [category, selectCategory] = useState(can(data, 'system.manage') && accessHistory ? 'access' : ''),
     [day, setDay] = useState(''),
     [page, move] = useState(0)
   const [detail, view] = useState<Event | null>(null),
     [error, fail] = useState(false)
-  const load = () =>
-    request<Event[]>('audit')
-      .then((d) => {
-        set(d)
-        fail(false)
-      })
-      .catch(() => fail(true))
+  const latest = useRef(0)
+  const load = async () => {
+    const id = ++latest.current
+    try {
+      const rows = await request<Event[]>('audit')
+      if (id !== latest.current) return
+      set(rows)
+      view((current) => rows.find((e) => e.id === current?.id) ?? null)
+      fail(false)
+    } catch {
+      if (id !== latest.current) return
+      set([])
+      view(null)
+      fail(true)
+    }
+  }
   useEffect(() => {
     void load()
   }, [data])
@@ -926,6 +927,7 @@ function AuditEvents({ openBond, log, data, accessHistory }: AuditContext) {
               <option value="adminuser">User changes</option>
               <option value="adminrole">Role changes</option>
               <option value="adminoffice">Office changes</option>
+              <option value="admincode">Code changes</option>
             </select>
           )}
           <select
@@ -1010,7 +1012,7 @@ function AuditEvents({ openBond, log, data, accessHistory }: AuditContext) {
             <p className="muted">
               {detail.source} · {detail.entity} {detail.entityId}
             </p>
-            {data.admin && adminEvents.includes(detail.entity) && (
+            {data.admin && ['adminrole', 'adminuser'].includes(detail.entity) && (
               <p className="muted">Assignments show current names. Export CSV for the recorded IDs.</p>
             )}
             {Object.keys(detail.changes).length > 0 ? (
@@ -1027,7 +1029,11 @@ function AuditEvents({ openBond, log, data, accessHistory }: AuditContext) {
                     <tr key={key}>
                       <td>
                         {adminEvents.includes(detail.entity)
-                          ? changeLabels[key] || key[0].toUpperCase() + key.slice(1)
+                          ? changeLabels[key] ||
+                            key
+                              .replace(/^(profile|settings)\./, '')
+                              .replace(/([a-z])([A-Z])/g, '$1 $2')
+                              .replace(/^./, (c) => c.toUpperCase())
                           : key}
                       </td>
                       <td>{displayChange(data, detail, key, before)}</td>
@@ -1059,10 +1065,10 @@ function AuditEvents({ openBond, log, data, accessHistory }: AuditContext) {
   )
 }
 export function Maintenance({ data, save, log }: Context) {
-  const canEdit = can(data, 'maintenance.edit')
   const [kind, choose] = useState<Reference['kind']>('Bond type'),
     [edit, set] = useState<Reference | null>(null),
     [query, search] = useState('')
+  const canEdit = can(data, permissions.find((p) => p.referenceKind === kind)!.id)
   const field = { 'Bond type': 'type', Court: 'court', Surety: 'surety' }[kind] as keyof Bond
   const records = data.references
     .filter(

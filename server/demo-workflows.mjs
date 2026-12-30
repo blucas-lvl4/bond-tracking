@@ -73,7 +73,7 @@ export function sampleDetails(store, kind, row, input, old, { string, date }) {
   }
   if (kind === 'reference' && row.kind !== 'Bond type') {
     text('address phone fax email')
-    if (row.kind === 'Court') text('county courtType underwriter')
+    if (row.kind === 'Court') text('county courtType underwriter branch')
     if (input.inactive === true) row.inactive = true
   }
 }

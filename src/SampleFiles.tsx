@@ -295,8 +295,9 @@ export function EmailFiles({
           Message
           <textarea
             rows={4}
-            maxLength={2000}
+            maxLength={4000}
             defaultValue={
+              ctx.data.packageMessages?.[bond.office] ||
               'Please find the requested documents for bond ' + reference + ' attached.\n\nBond Services'
             }
           />

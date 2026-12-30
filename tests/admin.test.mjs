@@ -113,7 +113,7 @@ test('changes and audit details commit together in encrypted storage and reject 
 test('profiles preserve explicit directory links, reject duplicate identities and validate role and office assignments', (t) => {
   const { read, save, store } = fixture(t)
   const [linked, scoped] = read().users
-  const candidate = { ...scoped, id: '', name: 'New User', email: ' New@Example.org ' }
+  const candidate = { ...scoped, id: '', employeeCode: 'NEW', name: 'New User', email: ' New@Example.org ' }
   for (const patch of [
     { name: ' ' },
     { name: 'a'.repeat(121) },
@@ -147,6 +147,7 @@ test('profiles preserve explicit directory links, reject duplicate identities an
   const id = save('adminuser', { ...candidate, objectId: linked.objectId, tenantId: tenantId.toUpperCase() })
   const created = read().users.find((u) => u.id === id)
   assert.equal(created.email, 'new@example.org')
+  assert.throws(() => save('adminuser', { ...created, email: 'changed@example.org' }), { status: 409 })
   assert.equal(created.tenantId, tenantId)
   const { tenantId: _tenant, objectId: _object, ...basic } = created
   save('adminuser', { ...basic, name: 'Updated user' })
@@ -171,6 +172,9 @@ test('role grants come from the catalog and enforce dependencies on the same rol
     ['billing.invoice'],
     ['billing.ledger'],
     ['reports.read'],
+    ['reports.bonds'],
+    ['reports.payments'],
+    ['reports.exceptions'],
     ['system.manage'],
     null,
   ]) {
@@ -183,6 +187,94 @@ test('role grants come from the catalog and enforce dependencies on the same rol
   save('adminrole', { ...role, id, permissions: grants })
   assert.deepEqual(read().roles.at(-1).permissions, grants)
   assert.deepEqual(store.history()[0].changes, { permissions: [role.permissions, grants] })
+})
+
+test('upgrading a saved directory preserves assignments and expands only previous capabilities', (t) => {
+  const { store, read, save, open } = fixture(t)
+  const { codes, ...saved } = read()
+  for (const u of saved.users) {
+    delete u.profile
+    delete u.employeeCode
+  }
+  for (const o of saved.offices) delete o.settings
+  const broad = [
+    'bonds.edit',
+    'bonds.issue',
+    'bonds.renew',
+    'notes.edit',
+    'parties.edit',
+    'files.read',
+    'files.upload',
+    'billing.read',
+    'billing.invoice',
+    'billing.ledger',
+    'reports.read',
+    'audit.read',
+    'maintenance.edit',
+    'system.manage',
+  ]
+  for (const role of saved.roles) role.permissions = role.permissions.filter((id) => broad.includes(id))
+  const custom = {
+    id: 'existing',
+    name: 'Existing custom role',
+    description: '',
+    active: true,
+    permissions: [
+      'bonds.edit',
+      'notes.edit',
+      'parties.edit',
+      'maintenance.edit',
+      'billing.read',
+      'billing.ledger',
+    ],
+  }
+  saved.roles.push(custom)
+  const id = randomUUID()
+  saved.users.push({
+    ...saved.users[2],
+    id,
+    name: 'Existing staff',
+    email: 'other@example.com',
+    roleIds: [custom.id],
+  })
+  saved.version = 12
+  const body = JSON.stringify(saved)
+  store.db.prepare('INSERT INTO demo_admin(id,body) VALUES(1,?)').run(body)
+  const upgraded = read()
+  assert.equal(store.db.prepare('SELECT body FROM demo_admin WHERE id=1').get().body, body)
+  assert.deepEqual(upgraded.codes, codes)
+  assert.equal(upgraded.version, 12)
+  assert.deepEqual(
+    upgraded.roles[0].permissions,
+    permissions.map((p) => p.id),
+  )
+  const rights = upgraded.roles.at(-1).permissions
+  for (const key of [
+    ...custom.permissions,
+    'bonds.writer',
+    'notes.add',
+    'parties.legal',
+    'maintenance.courts',
+    'billing.dates',
+  ])
+    assert.ok(rights.includes(key), key)
+  assert.ok(
+    !rights.some((key) =>
+      ['admin.', 'system.', 'reports.', 'billing.invoice'].some((prefix) => key.startsWith(prefix)),
+    ),
+  )
+  const person = upgraded.users.at(-1)
+  assert.deepEqual(person.roleIds, [custom.id])
+  assert.equal(person.employeeCode, id.slice(0, 12).toUpperCase())
+  assert.equal(upgraded.offices[0].settings.mailTo, saved.offices[0].address)
+  assert.throws(() => save('adminuser', { ...person, employeeCode: 'CHANGED' }), { status: 409 })
+  assert.throws(() => save('adminuser', { ...person, id: '', email: 'another@example.com' }), { status: 409 })
+  save('adminuser', { ...person, name: 'Updated sample staff' })
+  const again = readAdmin(open())
+  assert.equal(again.version, 13)
+  assert.equal(again.users.at(-1).name, 'Updated sample staff')
+  assert.deepEqual(again.roles, upgraded.roles)
+  assert.deepEqual(again.codes, codes)
 })
 
 test('office edits preserve bond links, unique codes, valid contact data and at least one active office', (t) => {

@@ -36,7 +36,7 @@ export function BulkReceipts({ ctx, scope, bills, close }: Props) {
   )
   const { data } = ctx
   const allowed =
-    data.demo && !data.staging && (data.user.role === 'Staff' || !!data.access) && can(data, 'billing.ledger')
+    data.demo && !data.staging && (data.user.role === 'Staff' || !!data.access) && can(data, 'billing.bulk')
   const showHistory = allowed && can(data, 'audit.read') && (!data.access || data.access.allOffices)
   useEffect(() => {
     if (!showHistory) return

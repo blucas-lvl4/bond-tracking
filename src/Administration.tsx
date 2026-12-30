@@ -5,6 +5,7 @@ import {
   Copy,
   Eye,
   Grid2X2,
+  TableProperties,
   History,
   Info,
   Link2,
@@ -16,12 +17,22 @@ import {
   Users,
 } from 'lucide-react'
 import type { AdminData, AdminOffice, AdminRole, AdminUser, Context } from './types'
-import { initials } from './common'
+import { can, initials } from './common'
+import { CodeBooks } from './CodeBooks'
+import { OfficeSettingsFields } from './OfficeSettings'
+import { ProfileFields } from './ProfileFields'
+import { splitProfileName } from './profileTypes'
 import { Dialog, Pager, useLogFilter } from './Directory'
 import permissions from './permissions.json'
 import './administration.css'
 
-const sections = { Users, Roles: ShieldCheck, Permissions: Grid2X2, Offices: Building2 }
+const sections = {
+  Users,
+  Roles: ShieldCheck,
+  Permissions: Grid2X2,
+  Offices: Building2,
+  'Code tables': TableProperties,
+}
 type Section = keyof typeof sections
 type RecordItem = AdminUser | AdminRole | AdminOffice
 const kind = (record: RecordItem) =>
@@ -33,6 +44,7 @@ const blankUser: AdminUser = {
   email: '',
   active: true,
   roleIds: [],
+  employeeCode: '',
   officeIds: [],
   homeOfficeId: '',
   allOffices: false,
@@ -58,18 +70,21 @@ const requires: Record<string, string> = {
   'files.upload': 'files.read',
   'billing.invoice': 'billing.read',
   'billing.ledger': 'billing.read',
-  'reports.read': 'billing.read',
+  ...Object.fromEntries(
+    permissions.filter((p) => p.id.startsWith('reports.')).map((p) => [p.id, 'billing.read']),
+  ),
+  ...Object.fromEntries(permissions.filter((p) => p.parent).map((p) => [p.id, p.parent!])),
 }
 
 function toggle(list: string[], id: string) {
   return list.includes(id) ? list.filter((x) => x !== id) : [...list, id]
 }
 function changeGrant(list: string[], id: string) {
-  if (list.includes(id)) {
-    return list.filter((key) => key !== id && key !== 'system.manage' && requires[key] !== id)
-  }
+  const dependsOn = (key: string, parent: string): boolean =>
+    key === parent || (!!requires[key] && dependsOn(requires[key], parent))
+  if (list.includes(id)) return list.filter((key) => key !== 'system.manage' && !dependsOn(key, id))
   if (id === 'system.manage') return permissionIds
-  return permissionIds.filter((key) => list.includes(key) || key === id || key === requires[id])
+  return permissionIds.filter((key) => list.includes(key) || dependsOn(id, key))
 }
 function grants(user: AdminUser, roles: AdminRole[]) {
   const assigned = new Set(
@@ -79,7 +94,8 @@ function grants(user: AdminUser, roles: AdminRole[]) {
     (p) =>
       user.active &&
       assigned.has(p.id) &&
-      (user.allOffices || !['maintenance.edit', 'system.manage'].includes(p.id)),
+      (user.allOffices ||
+        (!p.id.startsWith('admin.') && !p.id.startsWith('maintenance.') && p.id !== 'system.manage')),
   )
   return { rights, limited: user.active && rights.length < assigned.size }
 }
@@ -451,7 +467,15 @@ function Editor({
                 readOnly={locked}
                 maxLength={120}
                 value={record.name}
-                onChange={(e) => change({ ...record, name: e.target.value })}
+                onChange={(e) =>
+                  change({
+                    ...record,
+                    name: e.target.value,
+                    ...('roleIds' in record && record.profile
+                      ? { profile: { ...record.profile, ...splitProfileName(e.target.value) } }
+                      : {}),
+                  })
+                }
               />
             </label>
             <label className="field">
@@ -465,17 +489,31 @@ function Editor({
               </select>
             </label>
             {'roleIds' in record && (
-              <label className="field admin-wide">
-                Work email
-                <input
-                  type="email"
-                  required
-                  maxLength={254}
-                  value={record.email}
-                  placeholder="name@example.com"
-                  onChange={(e) => change({ ...record, email: e.target.value })}
-                />
-              </label>
+              <>
+                <label className="field">
+                  User code
+                  <input
+                    required
+                    maxLength={16}
+                    pattern="[A-Za-z0-9]+(-[A-Za-z0-9]+)*"
+                    readOnly={!!record.id}
+                    value={record.employeeCode || ''}
+                    onChange={(e) => change({ ...record, employeeCode: e.target.value.toUpperCase() })}
+                  />
+                </label>
+                <label className="field">
+                  Work email
+                  <input
+                    type="email"
+                    required
+                    readOnly={!!record.id}
+                    maxLength={254}
+                    value={record.email}
+                    placeholder="name@example.com"
+                    onChange={(e) => change({ ...record, email: e.target.value })}
+                  />
+                </label>
+              </>
             )}
             {'code' in record && (
               <label className="field admin-wide">
@@ -496,10 +534,18 @@ function Editor({
               'The office name is locked because ' + bonds.toLocaleString() + ' bond records reference it.',
             )}
           {'roleIds' in record && 'roleIds' in original && (
-            <UserFields user={record} original={original} admin={admin} change={change} />
+            <>
+              <UserFields user={record} original={original} admin={admin} change={change} />
+              <ProfileFields user={record} ctx={ctx} change={change} />
+            </>
           )}
           {'permissions' in record && <RoleFields role={record} change={change} linked={linked} />}
-          {'code' in record && <OfficeFields office={record} change={change} />}
+          {'code' in record && (
+            <>
+              <OfficeFields office={record} change={change} />
+              <OfficeSettingsFields office={record} change={change} ctx={ctx} />
+            </>
+          )}
         </div>
         <footer className="dialog-foot">
           {error && (
@@ -591,7 +637,7 @@ function PermissionMatrix({
 const columns = {
   Users: ['User', 'Roles', 'Home office', 'Entra ID'],
   Roles: ['Role', 'Permissions', 'Linked users'],
-  Offices: ['Office', 'Contact', 'Linked users', 'Bonds'],
+  Offices: ['Office', 'Contact', 'Invoice mailing address', 'Linked users', 'Bonds'],
 }
 
 export function Administration({
@@ -604,7 +650,17 @@ export function Administration({
   viewChanges: () => void
 }) {
   const { users, roles, offices } = ctx.data.admin!
-  const [section, select] = useState<Section>('Users')
+  const full = can(ctx.data, 'system.manage')
+  const tabs = (Object.keys(sections) as Section[]).filter(
+    (tab) =>
+      full ||
+      (tab === 'Offices'
+        ? can(ctx.data, 'admin.offices')
+        : tab === 'Code tables' &&
+          ctx.data.access?.permissions.some((p) => p.startsWith('admin.') && p !== 'admin.offices')),
+  )
+  const [picked, select] = useState<Section>(tabs[0])
+  const section = tabs.includes(picked) ? picked : tabs[0]
   const [edit, show] = useState<RecordItem>()
   const [query, search] = useState('')
   const [status, filter] = useState('')
@@ -613,6 +669,7 @@ export function Administration({
   const [group, chooseGroup] = useState('')
   const [page, move] = useState(0)
   const counts = {
+    'Code tables': ctx.data.admin!.codes.length,
     Users: users.length,
     Roles: roles.length,
     Offices: offices.length,
@@ -636,13 +693,29 @@ export function Administration({
             (!office || assignedTo(u, office)) &&
             matches(
               u.name,
+              u.employeeCode || '',
+              u.profile?.licenseNumber || '',
+              u.profile?.isUnderwriter ? 'Underwriter' : '',
               u.email,
               ...userRoles(u).map((r) => r.name),
               ...userOffices(u).map((o) => o.name),
             ),
         )
       : section === 'Offices'
-        ? offices.filter((o) => matches(o.name, o.code, o.address, o.city, o.state, o.zip, o.phone, o.email))
+        ? offices.filter((o) =>
+            matches(
+              o.name,
+              o.code,
+              o.settings?.companyName || '',
+              o.settings?.mailTo || '',
+              o.address,
+              o.city,
+              o.state,
+              o.zip,
+              o.phone,
+              o.email,
+            ),
+          )
         : roles.filter((r) =>
             matches(
               r.name,
@@ -708,7 +781,10 @@ export function Administration({
           </span>
           <div>
             {title}
-            <small>{r.email}</small>
+            <small>
+              {r.employeeCode} · {r.email}
+            </small>
+            {r.profile?.isUnderwriter && <small>Underwriter</small>}
           </div>
         </div>,
         <>
@@ -757,6 +833,7 @@ export function Administration({
     return [
       <>
         {title} <span className="badge">{r.code}</span>
+        <small>{r.settings?.companyName}</small>
         <small>
           {[r.address, r.city, [r.state, r.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')}
         </small>
@@ -765,7 +842,10 @@ export function Administration({
         {r.phone || '—'}
         <small>{r.email}</small>
       </>,
-      linkedUsers(r),
+      [r.settings?.mailTo, r.settings?.mailCity, r.settings?.mailState, r.settings?.mailZip]
+        .filter(Boolean)
+        .join(', ') || '—',
+      full ? linkedUsers(r) : 'Restricted',
       (bondCounts.get(r.name) || 0).toLocaleString(),
     ]
   }
@@ -778,18 +858,22 @@ export function Administration({
             <p className="muted">Manage demo access across all offices. Use fictional data only.</p>
           </div>
           <div className="actions">
-            <button className="btn" onClick={viewChanges}>
-              <History />
-              Access history
-            </button>
-            <button className="btn primary" onClick={() => open(blank)}>
-              <Plus /> New {kind(blank)}
-            </button>
+            {full && (
+              <button className="btn" onClick={viewChanges}>
+                <History />
+                Access history
+              </button>
+            )}
+            {section !== 'Code tables' && (
+              <button className="btn primary" onClick={() => open(blank)}>
+                <Plus /> New {kind(blank)}
+              </button>
+            )}
           </div>
         </div>
         <section className="panel directory">
           <nav aria-label="Administration" className="admin-nav">
-            {(Object.keys(sections) as Section[]).map((tab) => {
+            {tabs.map((tab) => {
               const Icon = sections[tab]
               return (
                 <button
@@ -804,178 +888,185 @@ export function Administration({
               )
             })}
           </nav>
-          <div className="list-tools">
-            <label className="search-box">
-              <Search />
-              <input
-                type="search"
-                placeholder={'Search ' + section.toLowerCase()}
-                aria-label={'Search ' + section.toLowerCase()}
-                value={query}
-                onChange={(e) => {
-                  search(e.target.value)
-                  move(0)
-                }}
-              />
-            </label>
-            {section === 'Users' && (
-              <>
-                <select
-                  aria-label="Filter by role"
-                  value={role}
-                  onChange={(e) => {
-                    chooseRole(e.target.value)
-                    move(0)
-                  }}
-                >
-                  <option value="">All roles</option>
-                  {roles.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {nameWithStatus(r)}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Filter by office"
-                  value={office}
-                  onChange={(e) => {
-                    chooseOffice(e.target.value)
-                    move(0)
-                  }}
-                >
-                  <option value="">All offices</option>
-                  {offices.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {nameWithStatus(o)}
-                    </option>
-                  ))}
-                </select>
-              </>
-            )}
-            {section === 'Permissions' ? (
-              <select
-                aria-label="Permission group"
-                value={group}
-                onChange={(e) => chooseGroup(e.target.value)}
-              >
-                <option value="">All groups</option>
-                {groups.map((g) => (
-                  <option key={g}>{g}</option>
-                ))}
-              </select>
-            ) : (
-              <select
-                aria-label="Filter by status"
-                value={status}
-                onChange={(e) => {
-                  filter(e.target.value)
-                  move(0)
-                }}
-              >
-                <option value="">All statuses</option>
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </select>
-            )}
-            {(query || role || office || group || status) && (
-              <button className="text-link" onClick={reset}>
-                Clear filters
-              </button>
-            )}
-          </div>
-          {section === 'Users' && !ctx.data.access && (
-            <p className="admin-hint">
-              <strong>Preview access</strong> opens the workspace with that user’s permissions and offices.
-              Changes you make there are saved to the demo.
-            </p>
-          )}
-          {section === 'Permissions' ? (
-            <PermissionMatrix roles={roles} edit={open} query={needle} group={group} />
+          {section === 'Code tables' ? (
+            <CodeBooks ctx={ctx} />
           ) : (
             <>
-              <div className="table-scroll">
-                <table aria-label={section} className="admin-list">
-                  <thead>
-                    <tr>
-                      {[...columns[section], 'Status', 'Actions'].map((label) => (
-                        <th key={label} scope="col">
-                          {label}
-                        </th>
+              <div className="list-tools">
+                <label className="search-box">
+                  <Search />
+                  <input
+                    type="search"
+                    placeholder={'Search ' + section.toLowerCase()}
+                    aria-label={'Search ' + section.toLowerCase()}
+                    value={query}
+                    onChange={(e) => {
+                      search(e.target.value)
+                      move(0)
+                    }}
+                  />
+                </label>
+                {section === 'Users' && (
+                  <>
+                    <select
+                      aria-label="Filter by role"
+                      value={role}
+                      onChange={(e) => {
+                        chooseRole(e.target.value)
+                        move(0)
+                      }}
+                    >
+                      <option value="">All roles</option>
+                      {roles.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {nameWithStatus(r)}
+                        </option>
                       ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.slice(current * 20, current * 20 + 20).map((r, i) => (
-                      <tr key={r.id}>
-                        {cells(r, i).map((content, j) => (
-                          <td key={j} data-field={columns[section][j]}>
-                            {content}
-                          </td>
-                        ))}
-                        <td>
-                          <span className={'badge ' + (r.active ? 'status-open' : '')}>
-                            {r.active ? 'Active' : 'Inactive'}
-                          </span>
-                        </td>
-                        <td>
-                          <div className="admin-actions">
-                            {'roleIds' in r && r.active && !ctx.data.access && (
-                              <button
-                                className="btn small"
-                                title={'Preview access for ' + r.name}
-                                onClick={() => preview(r.id)}
-                              >
-                                <Eye /> Preview access
-                              </button>
-                            )}
-                            {'permissions' in r && (
-                              <button
-                                className="btn small"
-                                title={'Clone ' + r.name}
-                                onClick={() =>
-                                  open({
-                                    ...r,
-                                    id: '',
-                                    active: true,
-                                    name: 'Copy of ' + r.name.slice(0, 112),
-                                  })
-                                }
-                              >
-                                <Copy /> Clone
-                              </button>
-                            )}
-                            <button
-                              className="icon-btn"
-                              title={'Edit ' + r.name}
-                              aria-label={'Edit ' + r.name}
-                              onClick={() => open(r)}
-                            >
-                              <Pencil />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
+                    </select>
+                    <select
+                      aria-label="Filter by office"
+                      value={office}
+                      onChange={(e) => {
+                        chooseOffice(e.target.value)
+                        move(0)
+                      }}
+                    >
+                      <option value="">All offices</option>
+                      {offices.map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {nameWithStatus(o)}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
+                {section === 'Permissions' ? (
+                  <select
+                    aria-label="Permission group"
+                    value={group}
+                    onChange={(e) => chooseGroup(e.target.value)}
+                  >
+                    <option value="">All groups</option>
+                    {groups.map((g) => (
+                      <option key={g}>{g}</option>
                     ))}
-                  </tbody>
-                </table>
-                {!rows.length && <p className="empty">No matching {section.toLowerCase()}.</p>}
+                  </select>
+                ) : (
+                  <select
+                    aria-label="Filter by status"
+                    value={status}
+                    onChange={(e) => {
+                      filter(e.target.value)
+                      move(0)
+                    }}
+                  >
+                    <option value="">All statuses</option>
+                    <option value="active">Active</option>
+                    <option value="inactive">Inactive</option>
+                  </select>
+                )}
+                {(query || role || office || group || status) && (
+                  <button className="text-link" onClick={reset}>
+                    Clear filters
+                  </button>
+                )}
               </div>
-              {rows.length > 20 && (
-                <Pager
-                  count={rows.length}
-                  page={current}
-                  move={(index) => {
-                    move(index)
-                    void ctx.log('Viewed ' + section.toLowerCase() + ' page', String(index + 1))
-                  }}
-                />
+              {section === 'Users' && !ctx.data.access && (
+                <p className="admin-hint">
+                  <strong>Preview access</strong> opens the workspace with that user’s permissions and
+                  offices. Changes you make there are saved to the demo.
+                </p>
+              )}
+              {section === 'Permissions' ? (
+                <PermissionMatrix roles={roles} edit={open} query={needle} group={group} />
+              ) : (
+                <>
+                  <div className="table-scroll">
+                    <table aria-label={section} className="admin-list">
+                      <thead>
+                        <tr>
+                          {[...columns[section], 'Status', 'Actions'].map((label) => (
+                            <th key={label} scope="col">
+                              {label}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.slice(current * 20, current * 20 + 20).map((r, i) => (
+                          <tr key={r.id}>
+                            {cells(r, i).map((content, j) => (
+                              <td key={j} data-field={columns[section][j]}>
+                                {content}
+                              </td>
+                            ))}
+                            <td>
+                              <span className={'badge ' + (r.active ? 'status-open' : '')}>
+                                {r.active ? 'Active' : 'Inactive'}
+                              </span>
+                            </td>
+                            <td>
+                              <div className="admin-actions">
+                                {'roleIds' in r && r.active && !ctx.data.access && (
+                                  <button
+                                    className="btn small"
+                                    title={'Preview access for ' + r.name}
+                                    onClick={() => preview(r.id)}
+                                  >
+                                    <Eye /> Preview access
+                                  </button>
+                                )}
+                                {'permissions' in r && (
+                                  <button
+                                    className="btn small"
+                                    title={'Clone ' + r.name}
+                                    onClick={() =>
+                                      open({
+                                        ...r,
+                                        id: '',
+                                        active: true,
+                                        name: 'Copy of ' + r.name.slice(0, 112),
+                                      })
+                                    }
+                                  >
+                                    <Copy /> Clone
+                                  </button>
+                                )}
+                                <button
+                                  className="icon-btn"
+                                  title={'Edit ' + r.name}
+                                  aria-label={'Edit ' + r.name}
+                                  onClick={() => open(r)}
+                                >
+                                  <Pencil />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    {!rows.length && <p className="empty">No matching {section.toLowerCase()}.</p>}
+                  </div>
+                  {rows.length > 20 && (
+                    <Pager
+                      count={rows.length}
+                      page={current}
+                      move={(index) => {
+                        move(index)
+                        void ctx.log('Viewed ' + section.toLowerCase() + ' page', String(index + 1))
+                      }}
+                    />
+                  )}
+                </>
               )}
             </>
           )}
         </section>
-        {note(
-          'Demo profiles are separate from the workspace owner and sign-in. Entra ID mappings are for reference only. They never create Microsoft accounts or send invitations.',
-        )}
+        {full &&
+          note(
+            'Demo profiles are separate from the workspace owner and sign-in. Entra ID mappings are for reference only. They never create Microsoft accounts or send invitations.',
+          )}
       </div>
       {edit && (
         <Editor

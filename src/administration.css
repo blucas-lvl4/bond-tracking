@@ -12,6 +12,8 @@
   gap: 9px;
 }
 .admin-nav {
+  overflow-x: auto;
+  white-space: nowrap;
   padding: 0 17px;
   gap: 12px;
   border-bottom: 1px solid var(--line);

@@ -635,3 +635,183 @@ test('administration changes take effect on the next request and survive restart
   await profileApi(request, 'alex').read('/api/data', 403)
   assert.equal((await get(staff)).admin, undefined)
 })
+
+test('delegated code access excludes employee data, enforces office scope and records changes', async (t) => {
+  const { start, get, send, request } = fixture(t)
+  await start()
+  const { admin } = await get(staff)
+  let version = admin.version
+  const update = async (action, record) => send(action, { version: version++, record })
+  const catalog = admin.codes
+  assert.deepEqual(
+    ['status', 'court', 'title', 'ledger'].map((kind) => catalog.filter((c) => c.kind === kind).length),
+    [12, 6, 8, 29],
+  )
+  const id = await update('adminrole', {
+    id: '',
+    active: true,
+    name: 'Titles',
+    description: 'Title editor',
+    permissions: ['admin.title'],
+  })
+  const user = admin.users.find((u) => u.id === 'zoe')
+  const modified = { ...user, roleIds: [id] }
+  const restricted = profileApi(request, 'zoe')
+  await update('adminuser', modified)
+  assert.equal((await restricted.read()).admin, undefined)
+  const row = { id: '', kind: 'title', code: 'PX', name: 'Sample title', category: '', active: true }
+  await restricted.submit('admincode', { version, record: row }, 403)
+  await update('adminuser', { ...modified, allOffices: true })
+  const ready = await restricted.read()
+  assert.equal(ready.admin.codes.length, 8)
+  assert.deepEqual(ready.admin.users, [])
+  assert.deepEqual(ready.admin.offices, [])
+  assert.deepEqual(ready.admin.roles, [])
+  assert.equal(ready.commissionRules, undefined)
+  assert.equal(ready.officePrint, undefined)
+  await restricted.submit('adminuser', { version, record: user }, 403)
+  await restricted.submit('adminrole', { version, record: admin.roles[0] }, 403)
+  await restricted.submit('adminoffice', { version, record: admin.offices[0] }, 403)
+  await restricted.submit('admincode', { version, record: { ...row, kind: 'court' } }, 403)
+  await restricted.submit(
+    'admincode',
+    { version, record: { ...row, id: catalog.find((c) => c.kind === 'court').id } },
+    400,
+  )
+  const entry = await restricted.submit('admincode', { version: version++, record: row })
+  assert.ok((await restricted.read()).admin.codes.some((c) => c.id === entry))
+  const history = await get(staff, '/api/audit')
+  assert.ok(
+    history.some(
+      (e) => e.entityId === entry && e.actorId === staff.user.id && e.changes.code[1] === row.code,
+    ),
+  )
+  await start()
+  assert.equal((await get(staff)).admin.version, version)
+})
+
+test('profile and office settings are projected only for their intended workflows', async (t) => {
+  const { start, get, send, request } = fixture(t)
+  await start()
+  const { admin } = await get(staff)
+  let version = admin.version
+  const u = admin.users.find((u) => u.id === 'leo')
+  const office = admin.offices.find((o) => o.id === 'SD')
+  const text = {
+    active: true,
+    category: 'ALL',
+    invoiceText: 'Payment example',
+    address: '',
+    emailBody: 'Payment message',
+  }
+  const settings = {
+    ...office.settings,
+    officeIp: '192.0.2.2',
+    hccCode: 'HIDDEN-HCC',
+    packageMessage: 'Sample office message',
+    noticePreparer: 'Test preparer',
+    noticeSignatory: 'Test signer',
+    invoiceTexts: [text, { ...text, category: 'Civil', active: false, invoiceText: 'Hidden prototype' }],
+  }
+  await send('adminoffice', { version: version++, record: { ...office, settings } })
+  const profile = {
+    ...u.profile,
+    birthDate: '1985-01-02',
+    messageBody: 'Internal sample message',
+    newPercent: 13,
+  }
+  await send('adminuser', { version: version++, record: { ...u, profile } })
+  const audit = await get(staff, '/api/audit')
+  assert.ok(audit.some((e) => e.entityId === 'leo' && e.changes['profile.newPercent']?.[1] === 13))
+  assert.ok(audit.some((e) => e.entityId === 'SD' && e.changes['settings.hccCode']?.[1] === 'HIDDEN-HCC'))
+  const agent = await profileApi(request, 'leo').read()
+  assert.equal(agent.officePrint, undefined)
+  assert.deepEqual(agent.packageMessages, { 'San Diego': 'Internal sample message' })
+  assert.equal(agent.noticeSigners, undefined)
+  assert.equal(agent.commissionRules, undefined)
+  assert.ok(agent.staffNames.some((s) => s.name === u.name && s.underwriter))
+  const accounting = await profileApi(request, 'sam').read()
+  assert.deepEqual(Object.keys(accounting.officePrint), ['Los Angeles', 'San Diego'])
+  assert.deepEqual(accounting.officePrint['San Diego'].invoiceTexts, [text])
+  assert.equal(accounting.packageMessages['San Diego'], 'Sample office message')
+  assert.deepEqual(Object.keys(accounting.noticeSigners), ['Los Angeles', 'San Diego'])
+  assert.deepEqual(accounting.noticeSigners['San Diego'], {
+    preparer: 'Test preparer',
+    signatory: 'Test signer',
+  })
+  assert.equal(accounting.commissionRules.find((r) => r.code === u.employeeCode).newPercent, 13)
+  assert.equal(accounting.admin, undefined)
+  for (const state of [agent, accounting, await profileApi(request, 'avery').read(), await get(viewer)]) {
+    if (state !== agent) assert.ok(!JSON.stringify(state).includes('Internal sample message'))
+    for (const value of ['1985-01-02', '192.0.2.2', 'HIDDEN-HCC', 'Hidden prototype'])
+      assert.ok(!JSON.stringify(state).includes(value))
+  }
+})
+
+test('report grants isolate office notice names from commission rules even after a role change', async (t) => {
+  const { start, get, send, request } = fixture(t)
+  await start()
+  const { admin } = await get(staff)
+  const role = admin.roles.find((r) => r.id === 'accounting')
+  const profile = profileApi(request, 'nora')
+  let version = admin.version
+  for (const grant of ['reports.bonds', 'reports.read', 'reports.exceptions', 'reports.payments']) {
+    await send('adminrole', { version: version++, record: { ...role, permissions: ['billing.read', grant] } })
+    const state = await profile.read()
+    assert.deepEqual(state.access.permissions, ['billing.read', grant])
+    assert.equal(!!state.noticeSigners, grant === 'reports.bonds')
+    assert.equal(!!state.commissionRules, grant === 'reports.read')
+    assert.equal(state.packageMessages, undefined)
+  }
+})
+
+test('narrow write grants enforce reassignment, contact, date, cash and batch restrictions', async (t) => {
+  const { start, get, send, request } = fixture(t)
+  await start()
+  const { admin } = await get(staff)
+  let version = admin.version
+  const permissions = [
+    'bonds.edit',
+    'notes.add',
+    'parties.paralegal',
+    'maintenance.courts',
+    'billing.read',
+    'billing.ledger',
+    'billing.invoice',
+  ]
+  const roleId = await send('adminrole', {
+    version: version++,
+    record: { name: 'Intake staff', id: '', permissions, active: true, description: '' },
+  })
+  const user = admin.users.find((u) => u.id === 'zoe')
+  await send('adminuser', { version: version++, record: { ...user, allOffices: true, roleIds: [roleId] } })
+  const r = profileApi(request, 'zoe')
+  const data = await r.read()
+  const bond = data.bonds[0]
+  for (const patch of [
+    { office: bond.office === 'San Diego' ? 'Los Angeles' : 'San Diego' },
+    { underwriter: 'Example' },
+    { suretyPercent: 17 },
+    { surety: 'Other sample' },
+  ])
+    await r.submit('bond', { ...bond, ...patch }, 403)
+  const note = await r.submit('note', { bondId: bond.id, text: 'Sample', pinned: false })
+  await r.submit('note', { id: note, bondId: bond.id, text: 'Change', pinned: false }, 403)
+  await r.submit('party', { role: 'Principal', name: 'No' }, 403)
+  const party = await r.submit('party', { role: 'Paralegal', name: 'Sample assistant' })
+  assert.ok(party)
+  await r.submit('party', { role: 'Attorney', name: 'Change', id: party }, 403)
+  const surety = data.references.find((r) => r.kind === 'Surety')
+  await r.submit('reference', surety, 403)
+  await r.submit('reference', { ...surety, kind: 'Court' }, 403)
+  const court = data.references.find((r) => r.kind === 'Court')
+  await r.submit('reference', { ...court, branch: 'South' })
+  const invoice = data.invoices[0]
+  await r.submit('invoice', { ...invoice, issued: '2000-02-03' }, 403)
+  await r.submit('receipts', { bulkCR: {}, entries: [] }, 403)
+  for (const kind of ['Adjustment', 'Return premium']) {
+    await r.submit('entry', { invoiceId: invoice.id, kind }, 403)
+    await r.submit('ledgerbatch', { kind }, 403)
+  }
+  for (const field of ['date', 'surety']) await r.submit('receiptupdate', { field }, 403)
+})

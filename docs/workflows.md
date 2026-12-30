@@ -10,7 +10,7 @@ This implementation models the screens and options visible in the existing track
 | Notes and files | Pinned and tagged notes, edit history, encrypted attachments, generated sample packages and print selection | Retention, scanning, legal holds and destructive actions. The demo keeps audit history and omits permanent deletion |
 | Billing | Drafts, posting, per-recipient batch review, summary and invoice printing, mock email, split receipts, CSV import, adjustments, returns, sample refunds, ledger selection and check tracking | Billing calendar, rate tables, discount calculations, bank format, short-pay rules, check controls and approval limits |
 | Reporting | Aging by cutoff, law firm and principal, issued bonds, renewals, exonerations, special notices, exceptions, receipts, ledger, summary, aged detail and five commission and surety reports | Reconcile sample calculations against approved accounting examples |
-| Administration | Bond types, terms, lead times, court assignments, county, sureties, contact details and active status. [Demo users, offices, custom roles, permission matrix and access previews](administration.md) | Remaining code tables, Microsoft Entra sign-in, provisioning and approved separation of duties |
+| Administration | [Users, court commissions, roles, permissions, access previews, offices, invoice settings and four code tables](administration.md). Maintenance lists include bond types, courts and sureties. | Approved commission and surety rate cards, access policies, Microsoft Entra sign-in, scheduled delivery, bank-date changes, reversals and E-Wheel processing |
 
 ## Sample accounting rules
 

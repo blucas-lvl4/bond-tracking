@@ -15,8 +15,10 @@ import {
   Upload,
   X,
 } from 'lucide-react'
-import type { Bond, Context, Entry, Invoice, Party } from './types'
+import type { Bond, Context, Data, Entry, Invoice, OfficePrint, Party } from './types'
 import { can, date, downloadCSV, iso } from './common'
+import { ledgerOptions } from './codeTables'
+import { InvoiceHeading, InvoiceInstructions, InvoicePreview } from './InvoiceSettings'
 import { QuickBooks } from './QuickBooks'
 import { InvoiceBatch } from './InvoiceBatch'
 import { AccountingBatches } from './AccountingBatches'
@@ -279,14 +281,49 @@ function usePrint(log: Context['log']) {
   const layout = content && createPortal(<div className="fin-print">{content}</div>, document.body)
   return { print, layout }
 }
-function PaperInvoice({ bill, demo }: { bill: Bill; demo: boolean }) {
+function LedgerCode({ code }: { code?: string }) {
+  return code ? <small className="invoice-code">Ledger code · {code}</small> : null
+}
+
+function LedgerCodeField({
+  data,
+  kind,
+  current = '',
+}: {
+  data: Context['data']
+  kind: 'Invoice' | Entry['kind']
+  current?: string
+}) {
+  if (!data.admin?.codes && !data.codes) return null
+  const options = ledgerOptions(data, kind, current)
+  return (
+    <label className="field fin-wide">
+      Ledger code
+      <select name="ledgerCode" key={kind} defaultValue={current}>
+        <option value="">No ledger code</option>
+        {current && !options.some((r) => r.code === current) && (
+          <option value={current}>{current} (previous code)</option>
+        )}
+        {options.map((r) => (
+          <option key={r.id} value={r.code}>
+            {r.code} · {r.name}
+            {!r.active && ' (inactive)'}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
+function ledgerSelection(data: Context['data'], form: FormData) {
+  return data.admin?.codes || data.codes ? { ledgerCode: String(form.get('ledgerCode') ?? '') } : {}
+}
+
+function PaperInvoice({ bill, demo, office }: { bill: Bill; demo: boolean; office?: OfficePrint }) {
   const { invoice, bond, principal, recipient, entries, balance } = bill
   return (
     <section>
-      <header>
-        <strong>Bond Services{demo && ' · Sample invoice'}</strong>
-        <b>{bond.office}</b>
-      </header>
+      <InvoiceHeading office={office} bond={bond} demo={demo} />
       <h1>Invoice {invoice.number}</h1>
       <p>
         Issued {date(invoice.issued)} · Due {date(invoice.due)}
@@ -319,13 +356,19 @@ function PaperInvoice({ bill, demo }: { bill: Bill; demo: boolean }) {
         <tbody>
           <tr>
             <td>{date(invoice.issued)}</td>
-            <td>{invoice.description || 'Bond premium'}</td>
+            <td>
+              {invoice.description || 'Bond premium'}
+              <LedgerCode code={invoice.ledgerCode} />
+            </td>
             <td>{usd(cents(invoice.amount))}</td>
           </tr>
           {[...entries].reverse().map((e) => (
             <tr key={e.id}>
               <td>{date(e.date)}</td>
-              <td>{e.kind}</td>
+              <td>
+                {e.kind}
+                <LedgerCode code={e.ledgerCode} />
+              </td>
               <td>{usd(signed(e))}</td>
             </tr>
           ))}
@@ -337,6 +380,7 @@ function PaperInvoice({ bill, demo }: { bill: Bill; demo: boolean }) {
           </tr>
         </tfoot>
       </table>
+      {office && <InvoiceInstructions office={office} bond={bond} />}
     </section>
   )
 }
@@ -372,6 +416,7 @@ function DraftForm({ ctx, bonds, existing, close, done }: EditProps & { bonds: B
       due,
       description: String(form.get('description')).trim(),
       batch: String(form.get('batch')),
+      ...ledgerSelection(ctx.data, form),
     }
     setBusy(true)
     const id = await ctx.save('invoice', invoice, 'Invoice draft saved')
@@ -410,7 +455,13 @@ function DraftForm({ ctx, bonds, existing, close, done }: EditProps & { bonds: B
           )}
           <label className="field">
             Invoice date
-            <input required type="date" value={issued} onChange={(e) => setIssued(e.target.value)} />
+            <input
+              required
+              type="date"
+              readOnly={!!existing && !can(ctx.data, 'billing.invoiceDate')}
+              value={issued}
+              onChange={(e) => setIssued(e.target.value)}
+            />
           </label>
           <label className="field">
             Due date
@@ -452,6 +503,8 @@ function DraftForm({ ctx, bonds, existing, close, done }: EditProps & { bonds: B
               defaultValue={existing?.description ?? (selected?.description || 'Bond premium')}
             />
           </label>
+          <LedgerCodeField data={ctx.data} kind="Invoice" current={existing?.ledgerCode} />
+          {selected && <InvoicePreview data={ctx.data} bond={selected} />}
           <div className="muted fin-wide">
             Posting records a charge in the local ledger. No invoice will be emailed or synced to QuickBooks
             Online.
@@ -472,7 +525,9 @@ function DraftForm({ ctx, bonds, existing, close, done }: EditProps & { bonds: B
 
 function EntryForm({ ctx, bills, initial, close, done }: EditProps & { bills: Bill[]; initial?: Bill }) {
   const [busy, setBusy] = useState(false)
-  const [kind, setKind] = useState<Entry['kind']>(initial && initial.balance <= 0 ? 'Adjustment' : 'Receipt')
+  const [kind, setKind] = useState<Entry['kind']>(
+    initial && initial.balance <= 0 && can(ctx.data, 'billing.adjust') ? 'Adjustment' : 'Receipt',
+  )
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState(initial?.invoice.id || '')
   const [amount, setAmount] = useState(
@@ -504,6 +559,7 @@ function EntryForm({ ctx, bills, initial, close, done }: EditProps & { bills: Bi
     e.preventDefault()
     if (!valid || busy) return
     const form = new FormData(e.currentTarget)
+    const selection = ledgerSelection(ctx.data, form)
     const entries: Entry[] = applied.map((b) => ({
       id: '',
       invoiceId: b.invoice.id,
@@ -513,6 +569,7 @@ function EntryForm({ ctx, bills, initial, close, done }: EditProps & { bills: Bi
       reference: String(form.get('reference') || '').trim(),
       paidBy: String(form.get('paidBy') || '').trim(),
       depositDate: String(form.get('depositDate') || ''),
+      ...selection,
     }))
     if (
       !window.confirm(
@@ -543,9 +600,15 @@ function EntryForm({ ctx, bills, initial, close, done }: EditProps & { bills: Bi
                 setAmount('')
               }}
             >
-              {kinds.map((k) => (
-                <option key={k}>{k}</option>
-              ))}
+              {kinds
+                .filter(
+                  (k) =>
+                    k === 'Receipt' ||
+                    can(ctx.data, k === 'Adjustment' ? 'billing.adjust' : 'billing.return'),
+                )
+                .map((k) => (
+                  <option key={k}>{k}</option>
+                ))}
             </select>
           </label>
           <label className="field">
@@ -568,6 +631,7 @@ function EntryForm({ ctx, bills, initial, close, done }: EditProps & { bills: Bi
             {kind === 'Receipt' ? 'Check # or reference' : 'Reason or reference'}
             <input name="reference" required={kind !== 'Receipt'} maxLength={120} />
           </label>
+          <LedgerCodeField data={ctx.data} kind={kind} />
           {kind === 'Receipt' && (
             <>
               <label className="field">
@@ -823,7 +887,10 @@ function InvoiceDetail({
             <tbody>
               <tr>
                 <td>{date(invoice.issued)}</td>
-                <td>{draft ? 'Invoice draft' : 'Invoice posted'}</td>
+                <td>
+                  {draft ? 'Invoice draft' : 'Invoice posted'}
+                  <LedgerCode code={invoice.ledgerCode} />
+                </td>
                 <td>{usd(cents(invoice.amount))}</td>
               </tr>
               {[...entries].reverse().map((e) => (
@@ -831,6 +898,7 @@ function InvoiceDetail({
                   <td>{date(e.date)}</td>
                   <td>
                     {e.kind}
+                    <LedgerCode code={e.ledgerCode} />
                     <small>
                       {[e.reference, e.paidBy, e.depositDate && 'Deposit ' + date(e.depositDate)]
                         .filter(Boolean)
@@ -843,6 +911,7 @@ function InvoiceDetail({
             </tbody>
           </table>
         </div>
+        <InvoicePreview data={ctx.data} bond={bond} expanded />
         {draft && bond.flags.includes('No invoice') && (
           <p className="fin-error">Invoicing is disabled for this bond.</p>
         )}
@@ -912,7 +981,15 @@ function FinanceView(ctx: FinanceProps) {
   const sample = data.demo && !data.staging
   const [quickBooks, setQuickBooks] = useState<string | null>(null)
   const accounting = page === 'Accounting'
-  const canImport = accounting && sample && canPost && (data.user.role === 'Staff' || !!data.access)
+  const canBatch =
+    canPost &&
+    ['billing.adjust', 'billing.dates', 'billing.return', 'billing.checks'].some((p) => can(data, p))
+  const canImport =
+    accounting &&
+    sample &&
+    canPost &&
+    can(data, 'billing.bulk') &&
+    (data.user.role === 'Staff' || !!data.access)
   const [batchTools, setBatchTools] = useState(false)
   const [bulk, setBulk] = useState(false)
   const { print, layout } = usePrint(log)
@@ -944,14 +1021,15 @@ function FinanceView(ctx: FinanceProps) {
           b.balance > 0 &&
           b.daysLate >= 120)) &&
       byStatus(b) &&
-      matches(b, query),
+      (matches(b, query) || includes(query, b.invoice.ledgerCode)),
   )
   const printable = rows.filter((b) => b.invoice.status === 'Posted')
   const items = transactions.filter(
     (t) =>
       (!filter || t.type === filter) &&
       (!period || t.date.startsWith(period)) &&
-      (matches(t.bill, query) || includes(query, t.entry?.reference, t.entry?.paidBy)),
+      (matches(t.bill, query) ||
+        includes(query, t.entry?.reference, t.entry?.paidBy, (t.entry ?? t.bill.invoice).ledgerCode)),
   )
   const count = accounting ? items.length : rows.length
   const size = 20
@@ -1024,7 +1102,14 @@ function FinanceView(ctx: FinanceProps) {
             .join(' · ')
             .slice(0, 4000)
     void print(
-      list.map((b) => <PaperInvoice key={b.invoice.id} bill={b} demo={data.demo} />),
+      list.map((b) => (
+        <PaperInvoice
+          key={b.invoice.id}
+          bill={b}
+          demo={data.demo}
+          office={data.officePrint?.[b.bond.office]}
+        />
+      )),
       target,
       list.length === 1 ? list[0].bond.id : bondId,
     )
@@ -1045,7 +1130,7 @@ function FinanceView(ctx: FinanceProps) {
     setQuickBooks(bill?.invoice.id ?? '')
     void log('Opened QuickBooks simulation', bill?.invoice.number || scope, bill?.bond.id || bondId)
   }
-  if (accounting && sample && canPost && batchTools)
+  if (accounting && sample && canBatch && batchTools)
     return (
       <AccountingBatches
         key={ctx.office}
@@ -1100,7 +1185,7 @@ function FinanceView(ctx: FinanceProps) {
           )}
         </div>
         <div className="fin-actions">
-          {sample && accounting && canPost && (
+          {sample && accounting && canBatch && (
             <button
               className="btn"
               onClick={() => {
@@ -1272,7 +1357,10 @@ function FinanceView(ctx: FinanceProps) {
                   {items.slice(current * size, current * size + size).map((t) => (
                     <tr key={t.entry?.id || t.bill.invoice.id}>
                       <td>{date(t.date)}</td>
-                      <td>{t.type}</td>
+                      <td>
+                        {t.type}
+                        <LedgerCode code={(t.entry ?? t.bill.invoice).ledgerCode} />
+                      </td>
                       <td>{link(t.bill)}</td>
                       <td>{bondLink(t.bill.bond)}</td>
                       <td>{t.bill.principal?.name}</td>
@@ -1301,7 +1389,10 @@ function FinanceView(ctx: FinanceProps) {
                 <tbody>
                   {rows.slice(current * size, current * size + size).map((b) => (
                     <tr key={b.invoice.id}>
-                      <td>{link(b)}</td>
+                      <td>
+                        {link(b)}
+                        <LedgerCode code={b.invoice.ledgerCode} />
+                      </td>
                       <td>{b.principal?.name}</td>
                       <td>{bondLink(b.bond)}</td>
                       <td>{b.invoice.batch}</td>
@@ -1387,6 +1478,7 @@ import {
   commissionCsv,
   commissionDefaults,
   commissionNames,
+  reportNames,
   isCommission,
 } from './commissionMath'
 
@@ -1404,6 +1496,31 @@ const reportTypes = {
   'Surety detail unpaid 120+': 'Due',
 } as const
 type ReportName = keyof typeof reportTypes
+type Selection = ReportName | (typeof commissionNames)[number]
+const reportGroups: Record<ReportName, string> = {
+  Aging: 'reports.read',
+  'Bond renewals': 'reports.bonds',
+  'Renewal schedule': 'reports.bonds',
+  'Bonds issued': 'reports.bonds',
+  'Bond exoneration': 'reports.bonds',
+  'Special notice': 'reports.bonds',
+  'Daily renewal exceptions': 'reports.exceptions',
+  'Cash receipts': 'reports.read',
+  'Ledger summary': 'reports.read',
+  'Business summary': 'reports.read',
+  'Surety detail unpaid 120+': 'reports.exceptions',
+}
+export function availableReports(data: Data): Selection[] {
+  if (!can(data, 'billing.read')) return []
+  const standard = (Object.keys(reportTypes) as ReportName[]).filter((n) => can(data, reportGroups[n]))
+  const extra =
+    data.demo && !data.staging
+      ? commissionNames.filter((n) =>
+          can(data, n === reportNames.payments ? 'reports.payments' : 'reports.read'),
+        )
+      : []
+  return [...standard, ...extra]
+}
 type ReportRow = { id?: string; cells: string[] }
 type Report = { columns: string[]; rows: ReportRow[]; note: string; total: string; footer?: string[] }
 function buildReport(
@@ -1416,6 +1533,7 @@ function buildReport(
   asOf: string,
   view: AgingView,
   byBank: boolean,
+  notices: Data['noticeSigners'],
 ): Report {
   const { bonds, posted, parties } = books
   const inRange = (date: string) => !!date && (!from || date >= from) && (!to || date <= to)
@@ -1553,6 +1671,7 @@ function buildReport(
           ? 'specialNotice'
           : 'anniversary'
   const exceptions = name === 'Daily renewal exceptions'
+  const showSigners = name === 'Special notice' && !!notices
   const due = matching
     .filter(
       (b) =>
@@ -1562,10 +1681,28 @@ function buildReport(
     )
     .sort((a, b) => a[field].localeCompare(b[field]))
   return {
-    columns: ['Bond', 'Principal', reportTypes[name], 'Type', 'Status', 'Surety', 'Premium'],
+    columns: [
+      'Bond',
+      'Principal',
+      reportTypes[name],
+      'Type',
+      'Status',
+      'Surety',
+      'Premium',
+      ...(showSigners ? ['Preparer', 'Signatory'] : []),
+    ],
     rows: due.map((b) => ({
       id: b.id,
-      cells: [bondName(b), principal(b), date(b[field]), b.type, b.status, b.surety, usd(cents(b.premium))],
+      cells: [
+        bondName(b),
+        principal(b),
+        date(b[field]),
+        b.type,
+        b.status,
+        b.surety,
+        usd(cents(b.premium)),
+        ...(showSigners ? [notices[b.office]?.preparer || '—', notices[b.office]?.signatory || '—'] : []),
+      ],
     })),
     note: exceptions
       ? 'Open bonds with an anniversary today or earlier'
@@ -1576,16 +1713,16 @@ function buildReport(
   }
 }
 export function Reports(ctx: Context) {
-  if (!can(ctx.data, 'billing.read') || !can(ctx.data, 'reports.read')) return null
-  return <ReportView {...ctx} />
+  const choices = availableReports(ctx.data)
+  if (!choices.length) return null
+  return <ReportView {...ctx} choices={choices} />
 }
-function ReportView(ctx: Context) {
+function ReportView(ctx: Context & { choices: Selection[] }) {
   const books = useBooks(ctx)
   const { print, layout } = usePrint(ctx.log)
   const sample = ctx.data.demo && !ctx.data.staging
-  type Selection = ReportName | (typeof commissionNames)[number]
-  const [selection, setSelection] = useState<Selection>('Aging')
-  const name = !sample && isCommission(selection) ? 'Aging' : selection
+  const [selection, setSelection] = useState<Selection>(ctx.choices[0])
+  const name = ctx.choices.includes(selection) ? selection : ctx.choices[0]
   const [filters, setFilters] = useState(commissionDefaults)
   const [cutoff, setCutoff] = useState('')
   const [view, setView] = useState<AgingView>('Invoice detail')
@@ -1602,7 +1739,7 @@ function ReportView(ctx: Context) {
     () =>
       isCommission(name)
         ? buildCommissionReport(name, books, from, to, filters, ctx.data)
-        : buildReport(name, books, from, to, surety, court, asOf, view, byBank),
+        : buildReport(name, books, from, to, surety, court, asOf, view, byBank, ctx.data.noticeSigners),
     [name, books, from, to, surety, court, filters, ctx.data, asOf, view, byBank],
   )
   const commission = 'groups' in report ? report : null
@@ -1738,12 +1875,14 @@ function ReportView(ctx: Context) {
               setFilters(commissionDefaults)
             }}
           >
-            {Object.keys(reportTypes).map((n) => (
-              <option key={n}>{n}</option>
-            ))}
-            {sample && (
+            {ctx.choices
+              .filter((n) => !isCommission(n))
+              .map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            {ctx.choices.some(isCommission) && (
               <optgroup label="Sample commissions and payments">
-                {commissionNames.map((n) => (
+                {ctx.choices.filter(isCommission).map((n) => (
                   <option key={n}>{n}</option>
                 ))}
               </optgroup>

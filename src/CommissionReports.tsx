@@ -66,7 +66,7 @@ export function CommissionFilters({
         </>
       ) : (
         <label className="field">
-          Sample rate (%)
+          {filters.employeeRates && name !== agent ? 'Fallback rate (%)' : 'Sample rate (%)'}
           <input
             type="number"
             min="0"
@@ -76,6 +76,16 @@ export function CommissionFilters({
             value={filters.rate}
             onChange={(e) => set({ ...filters, rate: e.target.value })}
           />
+        </label>
+      )}
+      {name !== agent && name !== payments && (
+        <label className="commission-check">
+          <input
+            type="checkbox"
+            checked={filters.employeeRates}
+            onChange={(e) => set({ ...filters, employeeRates: e.target.checked })}
+          />
+          Use employee rates
         </label>
       )}
       {name === sales && (

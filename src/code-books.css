@@ -1,0 +1,135 @@
+.code-nav button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.code-nav span {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.code-tools .primary {
+  margin-left: auto;
+}
+.code-sort,
+.code-links span {
+  display: none;
+}
+.code-list tr:has(button) {
+  cursor: auto;
+}
+.code-list :is(th, td) {
+  padding: 11px 18px;
+}
+.code-list th[aria-sort] {
+  color: var(--accent);
+}
+.code-list :is(th, td):last-child {
+  text-align: right;
+}
+.code-value .admin-name {
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  letter-spacing: 0.03em;
+}
+.code-list .code-name {
+  width: 42%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.code-category,
+.code-links {
+  color: var(--secondary);
+}
+.dialog:has(> .admin-form.code-form) {
+  width: min(510px, 100%);
+}
+@container admin (max-width: 960px) {
+  .code-list :is(th, td) {
+    padding-inline: 10px;
+  }
+}
+@container admin (max-width: 815px) {
+  .code-sort {
+    display: flex;
+    align-items: center;
+    flex: 1 1 180px;
+    gap: 3px;
+    min-width: 0;
+  }
+  .admin .code-tools .code-sort select {
+    min-width: 0;
+  }
+  .code-list thead {
+    display: none;
+  }
+  .code-list,
+  .code-list tbody {
+    display: block;
+  }
+  .code-list tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px 12px;
+    padding: 10px 14px 15px;
+    border-top: 1px solid var(--line);
+  }
+  .code-list td {
+    padding: 0;
+    border: 0;
+  }
+  .code-value {
+    margin-right: auto;
+  }
+  .code-list .code-name {
+    order: 1;
+    width: 100%;
+    font-weight: 500;
+  }
+  .code-links,
+  .code-category {
+    order: 2;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .code-links span {
+    display: inline;
+  }
+}
+@container admin (max-width: 675px) {
+  .admin .code-nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    padding: 10px 10px 0;
+  }
+  .code-nav button {
+    padding-inline: 10px;
+    font-size: 12px;
+    justify-content: space-between;
+    text-align: left;
+  }
+}
+@container admin (max-width: 530px) {
+  .code-sort {
+    flex-basis: 100%;
+  }
+  .code-tools .primary {
+    flex: 1;
+  }
+}
+@container admin (max-width: 395px) {
+  .code-nav span {
+    display: none;
+  }
+  .code-nav button {
+    padding-inline: 7px;
+    justify-content: center;
+    text-align: center;
+  }
+  .code-tools .primary {
+    font-size: 12px;
+    padding-inline: 8px;
+  }
+}

@@ -114,6 +114,7 @@ export type Note = {
   tag: string
 }
 export type Invoice = {
+  ledgerCode?: string
   id: string
   bondId: string
   number: string
@@ -125,6 +126,7 @@ export type Invoice = {
   batch: string
 }
 export type Entry = {
+  ledgerCode?: string
   id: string
   invoiceId: string
   kind: 'Receipt' | 'Adjustment' | 'Return premium'
@@ -152,6 +154,7 @@ export type Reference = {
   lead: number
   county?: string
   courtType?: string
+  branch?: string
   underwriter?: string
   address?: string
   phone?: string
@@ -182,10 +185,25 @@ export type Audit = {
 }
 export type User = { id: string; name: string; role: string }
 export type Data = {
+  codes?: AdminCode[]
+  ledgerUsage?: Record<string, number>
+  officePrint?: Record<string, OfficePrint>
+  packageMessages?: Record<string, string>
+  noticeSigners?: Record<string, { preparer: string; signatory: string }>
+  staffNames?: { name: string; code: string; underwriter: boolean }[]
+  commissionRules?: CommissionRule[]
+
   admin?: AdminData
   access?: Access
   staging?: boolean
-  renewals: { id: string; bondId: string; date: string; premium: number; anniversary: string }[]
+  renewals: {
+    id: string
+    bondId: string
+    date: string
+    premium: number
+    previousPremium?: number
+    anniversary: string
+  }[]
   bonds: Bond[]
   parties: Party[]
   notes: Note[]
@@ -201,6 +219,9 @@ export type Log = (action: string, target: string, bondId?: string) => Promise<v
 export type Context = { data: Data; save: Save; log: Log; openBond: (id: string) => void; office: string }
 
 export type AdminUser = {
+  profile?: import('./profileTypes').ProfileSettings
+  employeeCode?: string
+
   id: string
   name: string
   email: string
@@ -220,6 +241,8 @@ export type AdminRole = {
   permissions: string[]
 }
 export type AdminOffice = {
+  settings?: import('./officeTypes').OfficeSettings
+
   id: string
   name: string
   code: string
@@ -231,7 +254,41 @@ export type AdminOffice = {
   email: string
   active: boolean
 }
-export type AdminData = { version: number; users: AdminUser[]; roles: AdminRole[]; offices: AdminOffice[] }
+export type OfficePrint = Pick<
+  import('./officeTypes').OfficeSettings,
+  | 'companyName'
+  | 'mailTo'
+  | 'mailCity'
+  | 'mailState'
+  | 'mailZip'
+  | 'invoiceTexts'
+  | 'paymentRecommendations'
+  | 'leftNoteTitle'
+  | 'leftNoteDescription'
+  | 'rightNoteTitle'
+  | 'rightNoteDescription'
+  | 'logo'
+  | 'logoImage'
+>
+export type CommissionRule = { name: string; code: string } & Pick<
+  import('./profileTypes').ProfileSettings,
+  'newPercent' | 'renewalPercent' | 'commissionType' | 'courts'
+>
+export type AdminCode = {
+  id: string
+  kind: 'status' | 'court' | 'title' | 'ledger'
+  code: string
+  name: string
+  active: boolean
+  category: string
+}
+export type AdminData = {
+  codes: AdminCode[]
+  version: number
+  users: AdminUser[]
+  roles: AdminRole[]
+  offices: AdminOffice[]
+}
 export type Access = {
   preview: boolean
   id: string

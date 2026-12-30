@@ -2,11 +2,13 @@ import { useState } from 'react'
 import { ArrowLeft, Check, Search } from 'lucide-react'
 import type { Context, Entry } from './types'
 import type { Bill } from './Finance'
-import { date, iso } from './common'
+import { can, date, iso } from './common'
 import { Pager, useLogFilter } from './Directory'
 import './batch-tools.css'
 
 const modes = ['CR post dates', 'Surety checks', 'Adjustments', 'Return premiums', 'Refund checks'] as const
+const permissions = ['billing.dates', 'billing.checks', 'billing.adjust', 'billing.return', 'billing.return']
+const available = (ctx: Context) => modes.filter((_, i) => can(ctx.data, permissions[i]))
 type Mode = (typeof modes)[number]
 const tips: Record<Mode, string> = {
   'CR post dates':
@@ -25,7 +27,10 @@ const dollars = (amount: number) =>
 type Props = { ctx: Context; posted: Bill[]; close: () => void }
 
 export function AccountingBatches(props: Props) {
-  const [mode, setMode] = useState<Mode>(modes[0])
+  const options = available(props.ctx)
+  const [picked, setMode] = useState<Mode>(options[0])
+  const mode = options.includes(picked) ? picked : options[0]
+  if (!mode) return null
   return (
     <div className="finance bt-batch">
       <div className="page-head">
@@ -215,7 +220,7 @@ function BatchForm({ ctx, posted, mode, change }: Props & { mode: Mode; change: 
     <>
       <section className="panel fin-list">
         <div className="fin-toolbar batch-tabs">
-          {modes.map((m) => (
+          {available(ctx).map((m) => (
             <button
               key={m}
               className={'btn small ' + (mode === m ? 'primary' : '')}

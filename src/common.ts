@@ -1,3 +1,4 @@
+import catalog from './permissions.json'
 import { offices, type Bond, type Data } from './types'
 import options from './demo-options.json'
 export const { accountStatuses, mailTargets } = options
@@ -150,8 +151,20 @@ export function can(data: Data, permission: string) {
   if (permission === 'system.manage') return !!data.admin
   return (
     data.user.role !== 'Viewer' ||
-    ['files.read', 'billing.read', 'reports.read', 'audit.read'].includes(permission)
+    [
+      'files.read',
+      'billing.read',
+      'reports.read',
+      'reports.bonds',
+      'reports.exceptions',
+      'reports.payments',
+      'audit.read',
+    ].includes(permission)
   )
+}
+export function canEditParty(data: Data, role: string) {
+  const permission = catalog.find((p) => p.partyTypes?.includes(role))
+  return !!permission && can(data, permission.id)
 }
 export function officeNames(data: Data, activeOnly = false) {
   if (data.access) return activeOnly ? data.access.activeOffices : data.access.offices

@@ -6,6 +6,27 @@
     "description": "Create, duplicate and update records in assigned offices."
   },
   {
+    "id": "bonds.move",
+    "group": "Bond records",
+    "label": "Change office",
+    "description": "Move existing records between assigned active offices.",
+    "parent": "bonds.edit"
+  },
+  {
+    "id": "bonds.writer",
+    "group": "Bond records",
+    "label": "Change underwriter",
+    "description": "Reassign the underwriter on existing bonds.",
+    "parent": "bonds.edit"
+  },
+  {
+    "id": "bonds.share",
+    "group": "Bond records",
+    "label": "Change surety payable",
+    "description": "Change the surety or percentage on existing bonds.",
+    "parent": "bonds.edit"
+  },
+  {
     "id": "bonds.issue",
     "group": "Bond records",
     "label": "Issue bonds",
@@ -18,16 +39,45 @@
     "description": "Extend an open bond and generate its renewal draft."
   },
   {
+    "id": "notes.add",
+    "group": "Bond records",
+    "label": "Add notes",
+    "description": "Add new notes to accessible bonds."
+  },
+  {
     "id": "notes.edit",
     "group": "Bond records",
-    "label": "Manage notes",
-    "description": "Add, edit, tag and pin bond notes."
+    "label": "Edit existing notes",
+    "description": "Edit, tag and pin existing notes.",
+    "parent": "notes.add"
   },
   {
     "id": "parties.edit",
-    "group": "Bond records",
-    "label": "Manage contacts",
-    "description": "Create and update parties within the assigned offices."
+    "group": "Bond parties",
+    "label": "Principals and obligees",
+    "description": "Create and edit principals and obligees in assigned offices.",
+    "partyTypes": ["Principal", "Obligee"]
+  },
+  {
+    "id": "parties.legal",
+    "group": "Bond parties",
+    "label": "Law firms and attorneys",
+    "description": "Create and edit law firms and attorneys in assigned offices.",
+    "partyTypes": ["Law firm", "Attorney"]
+  },
+  {
+    "id": "parties.paralegal",
+    "group": "Bond parties",
+    "label": "Paralegals",
+    "description": "Create and edit paralegals in assigned offices.",
+    "partyTypes": ["Paralegal"]
+  },
+  {
+    "id": "parties.subagent",
+    "group": "Bond parties",
+    "label": "Subagents",
+    "description": "Create and edit subagents in assigned offices.",
+    "partyTypes": ["Subagent"]
   },
   {
     "id": "files.read",
@@ -54,16 +104,76 @@
     "description": "Create, edit and post invoice drafts. Requires View billing."
   },
   {
+    "id": "billing.invoiceDate",
+    "group": "Finance",
+    "label": "Change invoice date",
+    "description": "Revise the issue date of an existing invoice draft.",
+    "parent": "billing.invoice"
+  },
+  {
     "id": "billing.ledger",
     "group": "Finance",
-    "label": "Post transactions",
-    "description": "Record receipts, adjustments, corrections and refunds. Requires View billing."
+    "label": "Post cash receipts",
+    "description": "Record receipts and split payments. Requires View billing."
+  },
+  {
+    "id": "billing.adjust",
+    "group": "Finance",
+    "label": "Adjustments",
+    "description": "Post individual or batch ledger adjustments.",
+    "parent": "billing.ledger"
+  },
+  {
+    "id": "billing.return",
+    "group": "Finance",
+    "label": "Return premiums and refunds",
+    "description": "Record returns or offset a credit balance.",
+    "parent": "billing.ledger"
+  },
+  {
+    "id": "billing.bulk",
+    "group": "Finance",
+    "label": "Bulk cash receipts",
+    "description": "Review and post a Bulk CR file.",
+    "parent": "billing.ledger"
+  },
+  {
+    "id": "billing.dates",
+    "group": "Finance",
+    "label": "Correct receipt dates",
+    "description": "Change receipt post dates with a reason.",
+    "parent": "billing.ledger"
+  },
+  {
+    "id": "billing.checks",
+    "group": "Finance",
+    "label": "Update surety checks",
+    "description": "Record a check number and surety payment date.",
+    "parent": "billing.ledger"
   },
   {
     "id": "reports.read",
-    "group": "Finance",
-    "label": "Run reports",
-    "description": "Review, print and export financial reports. Requires View billing."
+    "group": "Reports",
+    "label": "Accounting reports",
+    "description": "Aging, receipts, ledger, business summaries and commissions. Requires View billing."
+  },
+  {
+    "id": "reports.bonds",
+    "group": "Reports",
+    "label": "Bond processing reports",
+    "description": "Issue, renewal, exoneration and special notice reports. Requires View billing."
+  },
+  {
+    "id": "reports.exceptions",
+    "group": "Reports",
+    "label": "Exception reports",
+    "description": "Daily renewal exceptions and overdue surety details. Requires View billing."
+  },
+  {
+    "id": "reports.payments",
+    "group": "Reports",
+    "label": "Surety payment reports",
+    "description": "Review, print and export surety payments. Requires View billing."
   },
   {
     "id": "audit.read",
@@ -73,14 +183,59 @@
   },
   {
     "id": "maintenance.edit",
-    "group": "System",
-    "label": "Manage reference data",
-    "description": "Maintain shared bond types, courts and sureties. Requires all offices."
+    "group": "Maintenance",
+    "label": "Bond types",
+    "description": "Maintain bond types. Requires all offices.",
+    "referenceKind": "Bond type"
+  },
+  {
+    "id": "maintenance.courts",
+    "group": "Maintenance",
+    "label": "Courts",
+    "description": "Maintain courts. Requires all offices.",
+    "referenceKind": "Court"
+  },
+  {
+    "id": "maintenance.sureties",
+    "group": "Maintenance",
+    "label": "Surety companies",
+    "description": "Maintain surety companies. Requires all offices.",
+    "referenceKind": "Surety"
+  },
+  {
+    "id": "admin.status",
+    "group": "System administration",
+    "label": "Bond status codes",
+    "description": "Maintain bond workflow status labels and codes. Requires all offices."
+  },
+  {
+    "id": "admin.court",
+    "group": "System administration",
+    "label": "Court types",
+    "description": "Manage the court type list. Requires all offices."
+  },
+  {
+    "id": "admin.title",
+    "group": "System administration",
+    "label": "Law firm titles",
+    "description": "Maintain professional titles. Requires all offices."
+  },
+  {
+    "id": "admin.ledger",
+    "group": "System administration",
+    "label": "Ledger codes",
+    "description": "Manage charge and receipt categories. Requires all offices."
+  },
+  {
+    "id": "admin.offices",
+    "group": "System administration",
+    "label": "Office settings",
+    "description": "Manage locations, report recipients and invoice text. Requires all offices."
   },
   {
     "id": "system.manage",
     "group": "System",
     "label": "Manage system access",
-    "description": "Manage sample users, roles and offices. Requires all offices and grants all permissions."
+    "description": "Manage users and roles with full permissions. Requires all offices."
   }
 ]

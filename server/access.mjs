@@ -19,7 +19,7 @@ const rights = new Map(
     reference: 'maintenance.edit',
     adminuser: 'system.manage',
     adminrole: 'system.manage',
-    adminoffice: 'system.manage',
+    adminoffice: 'admin.offices',
   }),
 )
 
@@ -52,7 +52,8 @@ export function resolveAccess(store, login, requested) {
   const grants = new Set(roles.flatMap((r) => r.permissions))
   if (!person.allOffices) {
     grants.delete('system.manage')
-    grants.delete('maintenance.edit')
+    for (const grant of grants) if (grant.startsWith('maintenance.')) grants.delete(grant)
+    for (const grant of grants) if (grant.startsWith('admin.')) grants.delete(grant)
   }
   if (grants.has('system.manage')) for (const p of catalog) grants.add(p.id)
   return {
@@ -120,8 +121,109 @@ function scopedParties(parties, bonds, access) {
 export function workspace(store, user) {
   const { access, ...identity } = user
   const data = store.data(identity)
-  if (editableDemo(store, user) && (!access || access.permissions.includes('system.manage')))
-    data.admin = readAdmin(store)
+  if (editableDemo(store, user)) {
+    const config = readAdmin(store)
+    const can = (grant) => !access || access.permissions.includes(grant)
+    const all = can('system.manage')
+    const offices = config.offices.filter((o) => !access || access.offices.includes(o.name))
+    // Only disclose the administrative lists a delegated operator manages.
+    // Printable text and commission rules are separate projections. A profile
+    // never needs an employee's address or birth date to prepare a report.
+    if (all) data.admin = config
+    else {
+      data.codes = config.codes
+      const codes = config.codes.filter((row) => can('admin.' + row.kind))
+      if (can('admin.ledger') && !can('billing.read')) {
+        const counts = Object.create(null)
+        for (const row of [...data.invoices, ...data.entries])
+          if (row.ledgerCode) counts[row.ledgerCode] = (counts[row.ledgerCode] ?? 0) + 1
+        data.ledgerUsage = counts
+      }
+      if (access.permissions.some((p) => p.startsWith('admin.')))
+        data.admin = {
+          version: config.version,
+          users: [],
+          roles: [],
+          offices: can('admin.offices') ? offices : [],
+          codes,
+        }
+    }
+    const staff = config.users.filter(
+      (u) => u.active && (u.allOffices || offices.some((o) => o.active && u.officeIds.includes(o.id))),
+    )
+    if (can('bonds.edit') || can('maintenance.courts'))
+      data.staffNames = staff.map((u) => ({
+        name: u.name,
+        code: u.employeeCode,
+        underwriter: !!u.profile?.isUnderwriter,
+      }))
+    if (can('files.read')) {
+      const personal = config.users.find((u) => u.id === access?.id)?.profile?.messageBody
+      data.packageMessages = Object.fromEntries(
+        offices.map((o) => [o.name, personal || o.settings?.packageMessage || '']),
+      )
+    }
+    if (can('reports.bonds'))
+      data.noticeSigners = Object.fromEntries(
+        offices.map((o) => [
+          o.name,
+          {
+            preparer: o.settings?.noticePreparer || '',
+            signatory: o.settings?.noticeSignatory || '',
+          },
+        ]),
+      )
+    if (can('billing.read'))
+      data.officePrint = Object.fromEntries(
+        offices
+          .filter((o) => o.settings)
+          .map((o) => {
+            const {
+              companyName,
+              mailTo,
+              mailCity,
+              mailState,
+              mailZip,
+              invoiceTexts,
+              paymentRecommendations,
+              leftNoteTitle,
+              leftNoteDescription,
+              rightNoteTitle,
+              rightNoteDescription,
+              logo,
+              logoImage,
+            } = o.settings
+            return [
+              o.name,
+              {
+                companyName,
+                mailTo,
+                mailCity,
+                mailState,
+                mailZip,
+                invoiceTexts: invoiceTexts.filter((x) => x.active),
+                paymentRecommendations: paymentRecommendations.filter((x) => x.active),
+                leftNoteTitle,
+                leftNoteDescription,
+                rightNoteTitle,
+                rightNoteDescription,
+                logo,
+                logoImage,
+              },
+            ]
+          }),
+      )
+    if (can('reports.read'))
+      data.commissionRules = staff.map((u) => {
+        const {
+          newPercent = null,
+          renewalPercent = null,
+          commissionType = '% of Bond Premium',
+          courts = [],
+        } = u.profile || {}
+        return { name: u.name, code: u.employeeCode, newPercent, renewalPercent, commissionType, courts }
+      })
+  }
   if (!access) return data
   data.access = access
   data.parties = scopedParties(data.parties, data.bonds, access)
@@ -154,9 +256,7 @@ export function profileHistory(store, access, bondId = '') {
   return history.filter((e) => {
     if (e.source === 'client') return false
     if (!e.bondId)
-      return (
-        access.allOffices && access.permissions.includes('billing.ledger') && e.action === 'Posted Bulk CR'
-      )
+      return access.allOffices && access.permissions.includes('billing.bulk') && e.action === 'Posted Bulk CR'
     if (!ids.has(e.bondId)) return false
     if (e.entity === 'document') return access.permissions.includes('files.read')
     if (
@@ -190,7 +290,20 @@ export function grantAction(store, user, action, input) {
     if (input.bondId) checkBond(store, a, input.bondId)
     return
   }
-  requireGrant(a, rights.get(action))
+  if (action === 'party' || action === 'reference') {
+    const permission = (record) =>
+      catalog.find((p) =>
+        action === 'party'
+          ? p.partyTypes?.includes(String(record.role).trim())
+          : p.referenceKind === String(record.kind).trim(),
+      )?.id
+    requireGrant(a, permission(input))
+    if (input.id) requireGrant(a, permission(store.read(action, input.id)))
+  } else if (action === 'admincode') {
+    check(['court', 'status', 'title', 'ledger'].includes(input.record?.kind), 'Unknown code table.', 403)
+    requireGrant(a, 'admin.' + input.record.kind)
+  } else if (action === 'note' && !input.id) requireGrant(a, 'notes.add')
+  else requireGrant(a, rights.get(action))
   const bond = (id) => checkBond(store, a, id)
   const invoice = (id) => bond(store.read('invoice', id).bondId)
   const contacts = () => {
@@ -204,7 +317,13 @@ export function grantAction(store, user, action, input) {
   switch (action) {
     case 'bond': {
       const old = input.id ? store.read('bond', input.id) : null
-      if (old) inScope(visible(a, old))
+      if (old) {
+        inScope(visible(a, old))
+        if (input.office !== old.office) requireGrant(a, 'bonds.move')
+        if ((input.underwriter ?? '') !== (old.underwriter ?? '')) requireGrant(a, 'bonds.writer')
+        if (input.suretyPercent !== old.suretyPercent || (input.surety ?? '') !== (old.surety ?? ''))
+          requireGrant(a, 'bonds.share')
+      }
       inScope(a.offices.includes(input.office))
       if (String(input.status).trim() === 'Open' && old?.status !== 'Open') requireGrant(a, 'bonds.issue')
       if (!a.allOffices) {
@@ -231,18 +350,27 @@ export function grantAction(store, user, action, input) {
     case 'note':
     case 'invoice':
       bond(input.bondId)
-      if (input.id) bond(store.read(action, input.id).bondId)
+      if (input.id) {
+        const old = store.read(action, input.id)
+        bond(old.bondId)
+        if (action === 'invoice' && input.issued !== old.issued) requireGrant(a, 'billing.invoiceDate')
+      }
       break
     case 'entry':
+      if (String(input.kind).trim() === 'Adjustment') requireGrant(a, 'billing.adjust')
+      if (String(input.kind).trim() === 'Return premium') requireGrant(a, 'billing.return')
       invoice(input.invoiceId)
       break
     case 'receipts':
+      if (input.bulkCR !== undefined) requireGrant(a, 'billing.bulk')
       for (const row of items(input.entries)) invoice(row?.invoiceId)
       break
     case 'ledgerbatch':
+      requireGrant(a, input.kind === 'Adjustment' ? 'billing.adjust' : 'billing.return')
       for (const row of items(input.rows)) invoice(row?.invoiceId)
       break
     case 'receiptupdate':
+      requireGrant(a, input.field === 'date' ? 'billing.dates' : 'billing.checks')
       for (const row of items(input.rows)) invoice(store.read('entry', row?.id).invoiceId)
       break
   }

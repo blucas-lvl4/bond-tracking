@@ -1,0 +1,131 @@
+.profile-fields,
+.profile-content,
+.profile-trio,
+.profile-rates {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.profile-fields {
+  container: profile / inline-size;
+}
+.profile-section {
+  border: 1px solid var(--line);
+}
+.admin-form .profile-section[open] {
+  background: var(--panel);
+}
+.profile-content {
+  margin-top: 12px;
+}
+.profile-trio {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.profile-rates {
+  grid-template-columns: minmax(185px, 2fr) repeat(2, minmax(0, 1fr));
+}
+.profile-content .field {
+  min-width: 0;
+}
+.profile-content input[type='date'] {
+  width: 100%;
+}
+.profile-courts {
+  table-layout: fixed;
+}
+.profile-courts :is(th, td) {
+  padding: 8px 5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.profile-courts th:nth-child(3),
+.profile-courts th:nth-child(4) {
+  width: 88px;
+}
+.profile-courts th:last-child {
+  width: 44px;
+}
+.profile-courts tr:has(button) {
+  cursor: auto;
+}
+.profile-courts small {
+  display: block;
+  color: var(--muted);
+  margin-top: 3px;
+  font-size: 12px;
+}
+.profile-courts input[type='number'] {
+  width: 100%;
+  padding-inline: 6px;
+  min-height: 36px;
+}
+.profile-preview {
+  padding: 14px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--tint) 60%, var(--panel));
+}
+.profile-preview .admin-pair {
+  margin: 12px 0;
+}
+.profile-preview output {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: var(--secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.profile-preview output span {
+  flex: 1 1 120px;
+  overflow-wrap: anywhere;
+}
+.profile-preview output strong {
+  display: block;
+  color: var(--text);
+  font-size: 17px;
+  margin-top: 2px;
+}
+@container profile (max-width: 520px) {
+  .profile-trio {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .profile-rates {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .profile-rates .field:first-child {
+    grid-column: 1/-1;
+  }
+  .profile-courts,
+  .profile-courts tbody {
+    display: block;
+  }
+  .profile-courts thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .profile-courts tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) 34px;
+    align-items: start;
+    gap: 10px;
+    padding: 12px 0;
+    border-top: 1px solid var(--line);
+  }
+  .profile-courts td {
+    padding: 0;
+    border: 0;
+  }
+  .profile-courts td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .profile-courts td:last-child {
+    grid-area: 1/3;
+  }
+}

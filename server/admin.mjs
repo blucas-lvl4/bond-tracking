@@ -1,10 +1,20 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import catalog from '../src/permissions.json' with { type: 'json' }
+import { defaultCodes, validateCode } from './code-tables.mjs'
+import { officeSettings } from './office-settings.mjs'
+import { profileSettings } from './profile-fields.mjs'
 import { check } from './store.mjs'
 
+const auditValue = (field, value) =>
+  field === 'logoImage' && value
+    ? {
+        bytes: Buffer.byteLength(value.split(',')[1], 'base64'),
+        sha256: createHash('sha256').update(value.split(',')[1], 'base64').digest('hex'),
+      }
+    : (value ?? null)
 const grants = catalog.map(({ id }) => id)
-const actions = { adminuser: 'users', adminrole: 'roles', adminoffice: 'offices' }
+const actions = { adminuser: 'users', adminrole: 'roles', adminoffice: 'offices', admincode: 'codes' }
 
 // Fictional access profiles are independent of the accounts that sign in to the demo.
 function sampleAdmin() {
@@ -93,7 +103,55 @@ export function readAdmin(store) {
     'CREATE TABLE IF NOT EXISTS demo_admin (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL CHECK(json_valid(body)))',
   )
   const row = store.db.prepare('SELECT body FROM demo_admin WHERE id=1').get()
-  return row ? JSON.parse(row.body) : sampleAdmin()
+  const config = row ? JSON.parse(row.body) : sampleAdmin()
+  // Older demo databases used broad grants. Expand them once on load, without
+  // replacing existing role assignments. New grants are then stored explicitly.
+  if (!config.codes) {
+    config.codes = defaultCodes()
+    for (const role of config.roles) {
+      if (role.permissions.includes('system.manage')) role.permissions = [...grants]
+      else {
+        const old = new Set(role.permissions)
+        if (old.has('notes.edit')) old.add('notes.add')
+        if (old.has('reports.read')) for (const id of grants) if (id.startsWith('reports.')) old.add(id)
+        if (old.has('parties.edit')) for (const p of catalog) if (p.partyTypes) old.add(p.id)
+        if (old.has('maintenance.edit')) for (const p of catalog) if (p.referenceKind) old.add(p.id)
+        for (const p of catalog) if (p.parent && old.has(p.parent)) old.add(p.id)
+        role.permissions = grants.filter((id) => old.has(id))
+      }
+    }
+    for (const person of config.users) {
+      person.employeeCode =
+        person.id.length <= 12 ? person.id.toUpperCase() : person.id.slice(0, 12).toUpperCase()
+      if (['leo', 'sam'].includes(person.id) && !/<[!/a-z][^>]*>/i.test(person.name))
+        person.profile = profileSettings(
+          {
+            firstName: person.name.split(' ')[0],
+            lastName: person.name.split(' ').slice(1).join(' '),
+            isUnderwriter: true,
+            newPercent: person.id === 'leo' ? 12 : 10,
+            renewalPercent: 5,
+            commissionType: person.id === 'leo' ? '% of Bond Premium' : '% of BS Commission',
+          },
+          undefined,
+          store,
+        )
+    }
+    for (const office of config.offices) {
+      office.settings = officeSettings(
+        {
+          companyName: 'Bond Services',
+          mailTo: /<[!/a-z][^>]*>/i.test(office.address) ? '' : office.address,
+          mailCity: /<[!/a-z][^>]*>/i.test(office.city) ? '' : office.city,
+          mailState: office.state,
+          mailZip: office.zip,
+        },
+        undefined,
+        store,
+      )
+    }
+  }
+  return config
 }
 
 function text(value, label, limit, { required = false, multiline = false } = {}) {
@@ -134,6 +192,7 @@ function selection(ids, options, label) {
 
 function profile({ users, roles, offices }, old, row, input) {
   row.email = email(input.email, true)
+  check(!old || row.email === old.email, 'Existing work email addresses are locked.', 409)
   const others = users.filter((u) => u.id !== row.id)
   check(!others.some((u) => u.email === row.email), 'That email address is already in use.', 409)
   check(typeof input.allOffices === 'boolean', 'Choose an office scope.')
@@ -194,7 +253,7 @@ function role({ users }, row, input) {
   )
   check(
     permissions.includes('billing.read') ||
-      !permissions.some((p) => p.startsWith('billing.') || p === 'reports.read'),
+      !permissions.some((p) => p.startsWith('billing.') || p.startsWith('reports.')),
     'Financial permissions require View billing.',
   )
   check(
@@ -206,6 +265,9 @@ function role({ users }, row, input) {
     'Reassign active users before deactivating their role.',
     409,
   )
+  for (const p of catalog)
+    if (p.parent && permissions.includes(p.id))
+      check(permissions.includes(p.parent), 'Select the required permission for ' + p.label + '.')
   row.permissions = permissions
 }
 
@@ -272,15 +334,38 @@ export function saveAdmin(store, user, action, input) {
       active: record.active,
     }
     const type = action.slice(5)
-    if (action === 'adminuser') profile(data, old, row, record)
-    else {
+    if (action === 'admincode') validateCode(store, data, old, row, record, text)
+    else if (action === 'adminuser') {
+      profile(data, old, row, record)
+      row.employeeCode = text(
+        record.employeeCode ?? old?.employeeCode ?? row.id.slice(0, 8),
+        'User code',
+        16,
+        { required: true },
+      ).toUpperCase()
+      check(
+        /^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(row.employeeCode),
+        'Use letters, numbers or internal hyphens for the user code.',
+      )
+      check(!old || row.employeeCode === old.employeeCode, 'Existing user codes are locked.', 409)
+      check(
+        !data.users.some((u) => u.id !== row.id && u.employeeCode === row.employeeCode),
+        'That user code is in use.',
+        409,
+      )
+      if (record.profile !== undefined || old?.profile)
+        row.profile = profileSettings(record.profile, old?.profile, store)
+    } else {
       check(
         !list.some((item) => item !== old && item.name.toLowerCase() === row.name.toLowerCase()),
         'That ' + type + ' name already exists.',
         409,
       )
       if (action === 'adminrole') role(data, row, record)
-      else office(store, data, old, row, record)
+      else {
+        office(store, data, old, row, record)
+        row.settings = officeSettings(record.settings, old?.settings, store)
+      }
     }
     check(
       Object.keys(record).every((key) => Object.hasOwn(row, key)),
@@ -288,7 +373,13 @@ export function saveAdmin(store, user, action, input) {
     )
     const changes = {}
     for (const [key, value] of Object.entries(row)) {
-      if (!isDeepStrictEqual(old?.[key], value)) changes[key] = [old?.[key] ?? null, value]
+      if (key === 'profile' || key === 'settings') {
+        for (const [field, item] of Object.entries(value)) {
+          const before = old?.[key]?.[field]
+          if (!isDeepStrictEqual(before, item))
+            changes[key + '.' + field] = [auditValue(field, before), auditValue(field, item)]
+        }
+      } else if (!isDeepStrictEqual(old?.[key], value)) changes[key] = [old?.[key] ?? null, value]
     }
     if (!Object.keys(changes).length) return row.id
     if (old) list[list.indexOf(old)] = row
@@ -304,7 +395,18 @@ export function saveAdmin(store, user, action, input) {
         : row.active
           ? 'Reactivated'
           : 'Deactivated'
-    store.audit(user, verb + ' ' + type, row.name, { entity: action, entityId: row.id, changes })
+    store.audit(
+      user,
+      verb +
+        ' ' +
+        (action === 'admincode'
+          ? { status: 'bond status', title: 'law firm title', court: 'court type', ledger: 'ledger code' }[
+              row.kind
+            ]
+          : type),
+      row.name,
+      { entity: action, entityId: row.id, changes },
+    )
     return row.id
   })
 }

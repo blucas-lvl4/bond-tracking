@@ -53,12 +53,12 @@ import {
 } from './common'
 import { Dashboard } from './Dashboard'
 import { AuditLog, Dialog, Directory, Maintenance, useLogFilter, type DirectoryResults } from './Directory'
-import { Finance, Reports } from './Finance'
+import { Finance, Reports, availableReports } from './Finance'
 import { BondPanel, Parties } from './Records'
-import { Imports } from './Imports'
 import { SampleMigration } from './SampleMigration'
 import { Phone } from './Phone'
 
+const Imports = lazy(async () => ({ default: (await import('./Imports')).Imports }))
 const Administration = lazy(async () => ({ default: (await import('./Administration')).Administration }))
 const nav = {
   Workspace: { Overview: LayoutDashboard, Bonds: FileBadge, Renewals: CalendarClock, 'Bond parties': Users },
@@ -95,7 +95,7 @@ function canVisit(data: Data | undefined, page: Page) {
     case 'Audit log':
       return can(data, 'audit.read')
     case 'Reports':
-      return can(data, 'reports.read')
+      return availableReports(data).length > 0
     case 'Invoices':
     case 'Accounting':
       return can(data, 'billing.read')
@@ -290,7 +290,9 @@ function App() {
       try {
         await load()
         tell({ text: success || 'Changes saved' })
-      } catch {
+      } catch (e) {
+        setData((previous) => (previewId() || previous?.access ? undefined : previous))
+        fail((e as Error).message)
         tell({ text: 'Saved. Refresh to see the latest records.', error: true })
       }
       return id
@@ -624,7 +626,11 @@ function App() {
             </Suspense>
           )}
           {error && <p className="danger">Refresh failed. {error}</p>}
-          {page === 'Imports' && canImport && <Imports {...ctx} reload={load} />}
+          {page === 'Imports' && canImport && (
+            <Suspense fallback={<p>Loading imports…</p>}>
+              <Imports {...ctx} reload={load} />
+            </Suspense>
+          )}
           {page === 'Migration progress' && hostedDemo && (
             <SampleMigration {...ctx} index={index} key={office} />
           )}

@@ -1,6 +1,7 @@
 import { sampleDetails, receiptUpdate, ledgerBatch } from './demo-workflows.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { check, Problem } from './store.mjs'
+import { attachLedger, validateChoice } from './code-tables.mjs'
 import { readAdmin, saveAdmin } from './admin.mjs'
 import { editableDemo, grantAction, resolveAccess } from './access.mjs'
 
@@ -129,6 +130,13 @@ function record(store, user, kind, input) {
     row[key] = string(input[key] ?? '', key, max)
   }
   sampleDetails(store, kind, row, input, old, { string, date })
+  const demoConfig = editableDemo(store, user) && kind !== 'note' ? readAdmin(store) : undefined
+  if (demoConfig) {
+    if (kind === 'invoice' || kind === 'entry') attachLedger(demoConfig.codes, kind, row, input, old)
+    if (kind === 'reference' && row.kind === 'Court')
+      validateChoice(demoConfig.codes, 'court', row.courtType, old?.courtType)
+    if (kind === 'party') validateChoice(demoConfig.codes, 'title', row.title, old?.title)
+  }
   let label = (old ? 'Updated ' : 'Created ') + kind
   let target = row.name
   let bondId = row.bondId
@@ -141,11 +149,14 @@ function record(store, user, kind, input) {
       required(row.type, 'Bond type')
       required(row.principal, 'Principal')
       check(classes.includes(row.category), 'Choose a bond class.')
-      check(statuses.includes(row.status), 'Choose a bond status.')
-      if (editableDemo(store, user)) {
-        const office = readAdmin(store).offices.find((o) => o.name === row.office)
+      if (demoConfig) {
+        validateChoice(demoConfig.codes, 'status', row.status, old?.status)
+        const office = demoConfig.offices.find((o) => o.name === row.office)
         check(office && (office.active || old?.office === office.name), 'Choose an active office.')
-      } else check(offices.includes(row.office), 'Choose an office.')
+      } else {
+        check(statuses.includes(row.status), 'Choose a bond status.')
+        check(offices.includes(row.office), 'Choose an office.')
+      }
       check(old?.status !== 'Unissued' || row.status !== 'Open', 'Use Issue bond to open this record.')
       for (const key of ['principal', 'obligee', 'attorney', 'paralegal', 'subagent']) {
         if (row[key]) {
@@ -303,6 +314,7 @@ function lifecycle(store, user, action, input) {
         bondId: bond.id,
         date: issued,
         premium: bond.premium,
+        ...(editableDemo(store, user) ? { previousPremium: old.premium } : {}),
         anniversary: bond.anniversary,
       },
       'Recorded renewal',
@@ -322,6 +334,13 @@ function lifecycle(store, user, action, input) {
         (store.demo && bond.description) ||
         (renewal ? 'Renewal premium · ' : 'Initial premium · ') + bond.number,
       batch: renewal ? 'Monthly' : 'Daily',
+      ...(editableDemo(store, user)
+        ? {
+            ledgerCode: readAdmin(store).codes.find(
+              (c) => c.id === (renewal ? 'ledger-2' : 'ledger-1') && c.active && c.category === 'Invoice',
+            )?.code,
+          }
+        : {}),
     })
   }
   return bond.id
@@ -424,7 +443,7 @@ export function perform(store, user, action, input) {
     typeof action === 'string' && input && typeof input === 'object' && !Array.isArray(input),
     'Invalid request.',
   )
-  if (['adminuser', 'adminrole', 'adminoffice'].includes(action)) {
+  if (['adminuser', 'adminrole', 'adminoffice', 'admincode'].includes(action)) {
     check(editableDemo(store, user), 'Demo system administration is unavailable.', 403)
     grantAction(store, user, action, input)
     return saveAdmin(store, user, action, input)

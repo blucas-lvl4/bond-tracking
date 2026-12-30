@@ -155,3 +155,126 @@ test('surety check history uses the original check payee and rate after a bond e
   assert.equal(result.rows[0].cells[1], line.checkPayee)
   assert.equal(result.totals.Paid, 1500)
 })
+
+const employee = {
+  name: 'Agent Example',
+  code: 'a',
+  newPercent: 12,
+  renewalPercent: 4,
+  commissionType: '% of BS Commission',
+  courts: [{ courtId: 'court', newPercent: 20, renewalPercent: null }],
+}
+const staff = {
+  ...sample,
+  references: [{ ...sample.references[0], id: 'court' }],
+  commissionRules: [
+    employee,
+    { ...employee, name: ' Jo ', code: 'J', courts: [], commissionType: '% of Bond Premium' },
+  ],
+}
+const employeeRates = { employeeRates: true }
+
+test('employee mode is opt-in and limited to the three sales commission reports', () => {
+  for (const name of commissionNames) {
+    assert.deepEqual(report(name, {}, '', '', staff), report(name))
+  }
+  for (const name of [names.agent, names.payments]) {
+    assert.deepEqual(report(name, employeeRates, '', '', staff), report(name))
+  }
+  const result = report(names.sales, { ...employeeRates, byCounty: true }, day, day, staff)
+  assert.equal(result.groups.get('Example').count, 1)
+  // $100.05 less the rounded $70.04 surety share leaves $30.01.
+  assert.equal(result.totals.base, 3001)
+  assert.equal(result.totals.estimate, 600)
+  assert.equal(result.rows[0].rate, 20)
+  assert.ok(result.rows[0].cells.includes('Court · BS'))
+  assert.match(result.scope, /Employee rates/)
+  const byWriter = report(names.writer, employeeRates, '', '', staff)
+  assert.equal(byWriter.groups.get('Jo').estimate, 1201)
+  assert.equal(byWriter.groups.get('Zoe').estimate, 1001)
+  assert.ok(byWriter.rows[1].cells.includes('Fallback · premium'))
+})
+
+test('an ambiguous name or code and missing rates use the sample percentage on the premium', () => {
+  const [agent, jo] = staff.commissionRules
+  const rates = { ...employeeRates, rate: '5' }
+  const ambiguous = {
+    ...staff,
+    commissionRules: [...staff.commissionRules, { ...jo, name: 'jo', code: 'A' }],
+  }
+  for (const name of [names.sales, names.writer]) {
+    const result = report(name, rates, '', '', ambiguous)
+    assert.equal(result.totals.estimate, 1000)
+    assert.ok(result.rows.every((r) => r.cells.includes('Fallback · premium')))
+  }
+  const missing = { ...staff, commissionRules: [{ ...agent, newPercent: null, courts: [] }] }
+  assert.equal(report(names.sales, rates, '', '', missing).totals.estimate, 1000)
+  const zero = { ...staff, commissionRules: [{ ...agent, newPercent: 0, courts: [] }] }
+  assert.equal(report(names.sales, rates, '', '', zero).totals.estimate, 0)
+  assert.ok(report(names.sales, { ...rates, rate: '101' }, '', '', staff).error)
+})
+
+test('assigned court commissions count each bond once and prefer the reference, then a sole assignment', () => {
+  const linked = report(names.assigned, employeeRates, '', '', staff)
+  assert.equal(linked.groups.get('Jan').count, 2)
+  assert.equal(linked.totals.base, 20010)
+  const unlisted = { ...staff, references: [{ ...staff.references[0], underwriter: '' }] }
+  const owned = report(names.assigned, employeeRates, '', '', unlisted)
+  assert.equal(owned.groups.get(employee.name).count, 2)
+  assert.equal(owned.totals.base, 6002)
+  const shared = { ...unlisted, commissionRules: [employee, { ...employee, name: 'Jo', code: 'J' }] }
+  const fallback = report(names.assigned, employeeRates, next, next, shared)
+  assert.equal(fallback.groups.get('Jo').count, 1)
+  assert.equal(fallback.totals.estimate, 600)
+})
+
+test('issue and renewal events preserve original amounts, independent date filters and CSV totals', () => {
+  const later = '2027-01-03'
+  const atRenewal = { id: 'r1', bondId: first.id, date: next, previousPremium: 100, premium: 150 }
+  const newest = { ...atRenewal, id: 'r2', date: later, previousPremium: 150, premium: 250 }
+  const records = {
+    ...books,
+    bonds: [{ ...first, premium: newest.premium }, legacy],
+    renewals: [newest, atRenewal, newest, { ...atRenewal, id: 'r3', bondId: legacy.id }],
+  }
+  const calculate = (from, to) =>
+    buildCommissionReport(names.sales, records, from, to, { ...commissionDefaults, ...employeeRates }, staff)
+  const all = calculate('', '')
+  assert.equal(all.totals.count, 3)
+  assert.equal(all.totals.base, 15000)
+  assert.equal(all.totals.estimate, 1080)
+  assert.equal(calculate(day, day).totals.estimate, 600)
+  assert.equal(calculate(next, next).totals.estimate, 180)
+  assert.equal(calculate(later, later).totals.estimate, 300)
+  const csv = commissionCsv(all)
+  assert.ok(csv.every((row) => row.length === all.columns.length))
+  assert.deepEqual(
+    csv.slice(1).map((row) => row[2]),
+    ['Renewal', 'Renewal', 'New'],
+  )
+  assert.deepEqual(
+    csv.slice(1).map((row) => row.at(-1)),
+    ['3.00', '1.80', '6.00'],
+  )
+})
+
+test('older renewed bonds use a unique issue invoice or omit an unverifiable original', () => {
+  const renewal = { id: 'r', bondId: first.id, date: next, premium: 80 }
+  const original = { bondId: first.id, issued: day, description: 'Initial premium · B-1', amount: 180 }
+  const records = { ...books, bonds: [{ ...first, premium: renewal.premium }], renewals: [renewal] }
+  function calculate(invoices) {
+    return buildCommissionReport(
+      names.writer,
+      records,
+      '',
+      '',
+      { ...commissionDefaults, ...employeeRates },
+      { ...staff, invoices },
+    )
+  }
+  assert.equal(calculate([original]).totals.estimate, 2480)
+  assert.equal(calculate([{ ...original, issued: next }]).totals.estimate, 320)
+  const ambiguous = calculate([original, { ...original, amount: 181 }])
+  assert.equal(ambiguous.totals.count, 1)
+  assert.match(ambiguous.note, /omits 1 issue/)
+})

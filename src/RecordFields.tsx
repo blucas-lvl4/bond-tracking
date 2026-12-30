@@ -1,3 +1,4 @@
+import { tableCodes } from './codeTables'
 import { can, accountStatusFor, accountStatuses } from './common'
 import type { Data, Bond, Party, Reference } from './types'
 
@@ -119,18 +120,28 @@ export function ContactFields({
         .filter(([key]) =>
           key === 'branch'
             ? p.role === 'Law firm'
-            : key !== 'title' || ['Attorney', 'Paralegal'].includes(p.role),
+            : key !== 'title' || ['Attorney', 'Paralegal', 'Law firm'].includes(p.role),
         )
         .map(([key, label]) => (
           <label className="field" key={key}>
             {label}
             <input
-              maxLength={100}
+              list={key === 'title' ? 'admin-titles' : undefined}
+              maxLength={120}
               value={p[key] || ''}
               onChange={(e) => change({ ...p, [key]: e.target.value })}
             />
           </label>
         ))}
+      <datalist id="admin-titles">
+        {tableCodes(data)
+          .filter((c) => c.kind === 'title' && c.active)
+          .map((c) => (
+            <option key={c.id} value={c.name}>
+              {c.code}
+            </option>
+          ))}
+      </datalist>
       {p.role === 'Subagent' && (
         <label className="field">
           Status
@@ -162,6 +173,7 @@ export function ReferenceFields({
         {(
           [
             ['courtType', 'Court type'],
+            ['branch', 'Branch'],
             ['county', 'County'],
             ['underwriter', 'Assigned underwriter'],
             ['address', 'Address'],
@@ -170,7 +182,9 @@ export function ReferenceFields({
             ['email', 'Email'],
           ] as const
         )
-          .filter(([key]) => r.kind === 'Court' || !['courtType', 'county', 'underwriter'].includes(key))
+          .filter(
+            ([key]) => r.kind === 'Court' || !['courtType', 'county', 'branch', 'underwriter'].includes(key),
+          )
           .map(([key, label]) => (
             <label key={key} className={'field ' + (['address', 'email'].includes(key) ? 'bs-wide' : '')}>
               {label}
@@ -178,15 +192,33 @@ export function ReferenceFields({
                 type={key === 'email' ? 'email' : 'text'}
                 value={r[key] || ''}
                 maxLength={250}
-                list={key === 'underwriter' ? 'court-writers' : undefined}
+                list={
+                  key === 'underwriter' ? 'court-writers' : key === 'courtType' ? 'admin-courts' : undefined
+                }
                 onChange={(e) => change({ ...r, [key]: e.target.value })}
               />
             </label>
           ))}
+        <datalist id="admin-courts">
+          {tableCodes(data)
+            .filter((c) => c.kind === 'court' && c.active)
+            .map((c) => (
+              <option key={c.id} value={c.name}>
+                {c.code}
+              </option>
+            ))}
+        </datalist>
         <datalist id="court-writers">
-          {[...new Set(data.bonds.map((b) => b.underwriter).filter(Boolean))].sort().map((w) => (
-            <option key={w}>{w}</option>
-          ))}
+          {[
+            ...new Set([
+              ...data.bonds.map((b) => b.underwriter).filter(Boolean),
+              ...(data.staffNames ?? []).filter((s) => s.underwriter).map((s) => s.name),
+            ]),
+          ]
+            .sort()
+            .map((w) => (
+              <option key={w}>{w}</option>
+            ))}
         </datalist>
         <label className="field">
           Status

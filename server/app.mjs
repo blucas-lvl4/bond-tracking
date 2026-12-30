@@ -33,6 +33,7 @@ const jsonLimit = 44 * 1024 * 1024
 const documentPath = /^\/api\/documents\/([a-z0-9-]+)$/i
 const demoActions = new Set([
   'adminuser',
+  'admincode',
   'adminrole',
   'adminoffice',
   'bond',
