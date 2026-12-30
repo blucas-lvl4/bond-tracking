@@ -365,8 +365,13 @@ function App() {
         )}
       </div>
     )
-  function navigate(p: Page, s?: Segment) {
-    if (page !== p) history.pushState(null, '', '#' + p.toLowerCase().replaceAll(' ', '-'))
+  function navigate(p: Page, s?: Segment, accessHistory = false) {
+    if (page !== p)
+      history.pushState(
+        accessHistory ? { accessHistory } : null,
+        '',
+        '#' + p.toLowerCase().replaceAll(' ', '-'),
+      )
     setPage(p)
     selectBilling('')
     filter(s)
@@ -608,7 +613,14 @@ function App() {
           )}
           {page === 'Administration' && data.admin && (
             <Suspense fallback={<p>Loading administration…</p>}>
-              <Administration ctx={ctx} preview={preview} />
+              <Administration
+                ctx={ctx}
+                preview={preview}
+                viewChanges={() => {
+                  void log('Opened access history', 'Administration')
+                  navigate('Audit log', undefined, true)
+                }}
+              />
             </Suspense>
           )}
           {error && <p className="danger">Refresh failed. {error}</p>}
@@ -661,7 +673,7 @@ function App() {
             <Finance key={page} {...ctx} page={page} bondId={invoiceId} clearBond={() => selectBilling('')} />
           )}
           {page === 'Reports' && <Reports {...ctx} />}
-          {page === 'Audit log' && <AuditLog {...ctx} />}
+          {page === 'Audit log' && <AuditLog {...ctx} accessHistory={!!history.state?.accessHistory} />}
           {page === 'Maintenance' && <Maintenance {...ctx} />}
           {data.demo && (
             <p className="demo-foot">

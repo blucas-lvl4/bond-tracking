@@ -801,15 +801,25 @@ function displayChange(data: Data, event: Event, field: string, value: unknown) 
     </div>
   ))
 }
-export function AuditLog(ctx: Context) {
+type AuditContext = Context & { accessHistory?: boolean }
+const changeLabels: Record<string, string> = {
+  roleIds: 'Roles',
+  officeIds: 'Assigned offices',
+  allOffices: 'All offices',
+  homeOfficeId: 'Home office',
+  tenantId: 'Tenant ID',
+  objectId: 'Object ID',
+  zip: 'ZIP code',
+}
+export function AuditLog(ctx: AuditContext) {
   if (!can(ctx.data, 'audit.read')) return null
   return <AuditEvents key={ctx.data.access?.id} {...ctx} />
 }
-function AuditEvents({ openBond, log, data }: Context) {
+function AuditEvents({ openBond, log, data, accessHistory }: AuditContext) {
   const [events, set] = useState<Event[]>([]),
     [search, query] = useState(''),
     [actor, filter] = useState(''),
-    [category, selectCategory] = useState(''),
+    [category, selectCategory] = useState(data.admin && accessHistory ? 'access' : ''),
     [day, setDay] = useState(''),
     [page, move] = useState(0)
   const [detail, view] = useState<Event | null>(null),
@@ -873,7 +883,8 @@ function AuditEvents({ openBond, log, data }: Context) {
           <h1>Audit log</h1>
           <p className="muted">
             {data.access && !data.access.allOffices ? 'Assigned offices' : 'All offices'} · {rows.length}{' '}
-            events · Times shown in {Intl.DateTimeFormat().resolvedOptions().timeZone}
+            {rows.length === 1 ? 'event' : 'events'} · Times shown in{' '}
+            {Intl.DateTimeFormat().resolvedOptions().timeZone}
           </p>
         </div>
         <div className="actions">
@@ -1014,7 +1025,11 @@ function AuditEvents({ openBond, log, data }: Context) {
                 <tbody>
                   {Object.entries(detail.changes).map(([key, [before, after]]) => (
                     <tr key={key}>
-                      <td>{key}</td>
+                      <td>
+                        {adminEvents.includes(detail.entity)
+                          ? changeLabels[key] || key[0].toUpperCase() + key.slice(1)
+                          : key}
+                      </td>
                       <td>{displayChange(data, detail, key, before)}</td>
                       <td>{displayChange(data, detail, key, after)}</td>
                     </tr>

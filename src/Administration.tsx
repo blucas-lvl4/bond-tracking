@@ -5,6 +5,7 @@ import {
   Copy,
   Eye,
   Grid2X2,
+  History,
   Info,
   Link2,
   Minus,
@@ -593,7 +594,15 @@ const columns = {
   Offices: ['Office', 'Contact', 'Linked users', 'Bonds'],
 }
 
-export function Administration({ ctx, preview }: { ctx: Context; preview: (id: string) => void }) {
+export function Administration({
+  ctx,
+  preview,
+  viewChanges,
+}: {
+  ctx: Context
+  preview: (id: string) => void
+  viewChanges: () => void
+}) {
   const { users, roles, offices } = ctx.data.admin!
   const [section, select] = useState<Section>('Users')
   const [edit, show] = useState<RecordItem>()
@@ -671,7 +680,7 @@ export function Administration({ ctx, preview }: { ctx: Context; preview: (id: s
     return (
       <button
         className="text-link"
-        aria-label={'View ' + count + ' users linked to ' + item.name}
+        aria-label={'View ' + count + (count === 1 ? ' user' : ' users') + ' linked to ' + item.name}
         onClick={() => {
           navigate('Users')
           if (isRole) chooseRole(item.id)
@@ -768,9 +777,15 @@ export function Administration({ ctx, preview }: { ctx: Context; preview: (id: s
             <h1>System administration</h1>
             <p className="muted">Manage demo access across all offices. Use fictional data only.</p>
           </div>
-          <button className="btn primary" onClick={() => open(blank)}>
-            <Plus /> New {kind(blank)}
-          </button>
+          <div className="actions">
+            <button className="btn" onClick={viewChanges}>
+              <History />
+              Access history
+            </button>
+            <button className="btn primary" onClick={() => open(blank)}>
+              <Plus /> New {kind(blank)}
+            </button>
+          </div>
         </div>
         <section className="panel directory">
           <nav aria-label="Administration" className="admin-nav">
