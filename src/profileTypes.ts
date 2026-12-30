@@ -63,7 +63,9 @@ type Sample = { premium: number; retained: number; courtId?: string; renewal?: b
 export function flatCommission(dollars: number, percent: number) {
   const base = Math.round(dollars * 100)
   const basisPoints = Math.round(percent * 100)
-  return { base, rate: basisPoints / 100, estimate: Math.round((base * basisPoints) / 10000) }
+  // A reversal must exactly offset the original even at a half-cent boundary.
+  const rounded = Math.round((Math.abs(base) * basisPoints) / 10000)
+  return { base, rate: basisPoints / 100, estimate: base < 0 && rounded ? -rounded : rounded }
 }
 
 // Samples use dollars. Reports aggregate the returned base and estimate in whole cents.

@@ -28,6 +28,92 @@
 .bulk-input .fin-error {
   flex-basis: 100%;
 }
+.bulk-input > div:first-child {
+  flex: 1 1 340px;
+}
+.bulk-drop {
+  flex: 1 1 404px;
+}
+.bulk-pick {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 208px;
+  gap: 5px;
+  min-height: 86px;
+  padding: 16px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--tint) 48%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--accent) 55%, var(--line));
+  font-size: 13px;
+}
+.bulk-pick svg,
+.bulk-pick span {
+  color: var(--accent);
+  font-weight: 550;
+}
+.bulk-pick svg {
+  margin-right: 3px;
+}
+.bulk-drag,
+.bulk-pick:hover:enabled,
+.bulk-drag .bulk-pick {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+.bulk-cr .bulk-toggle {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin-top: 9px;
+  color: var(--secondary);
+  font-size: 13px;
+}
+.bulk-cr input[type='checkbox'],
+.bulk-history summary,
+.bulk-toggle {
+  cursor: pointer;
+}
+.bulk-cr .bulk-controls {
+  padding-top: 0;
+  gap: 10px;
+}
+.bulk-history .bulk-selected {
+  background: var(--tint);
+}
+.bulk-history .bulk-complete {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 10%, transparent);
+}
+.bulk-history .bulk-partial {
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 10%, transparent);
+}
+.bulk-history .table-scroll tbody tr {
+  cursor: auto;
+}
+.bulk-history summary {
+  color: var(--accent);
+  white-space: nowrap;
+}
+.bulk-history details div {
+  min-width: 155px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.bulk-history details small {
+  margin: 6px 0;
+}
+.bulk-history .fin-search input[type='search'] {
+  color: var(--text);
+}
+.bulk-history .table-scroll :is(th, td):first-child {
+  width: 44px;
+  padding-right: 0;
+}
+.bulk-history .table-scroll td:nth-child(2) {
+  min-width: 128px;
+}
 .bulk-cr .table-scroll {
   max-height: 430px;
 }
@@ -54,5 +140,12 @@
   }
   .bulk-cr .table-scroll :is(td, th):first-child {
     min-width: 54px;
+  }
+  .bulk-cr .fin-actions,
+  .bulk-cr .fin-actions .btn,
+  .bulk-cr .bulk-controls select,
+  .bulk-cr .bulk-controls .fin-search {
+    width: 100%;
+    flex-basis: 100%;
   }
 }

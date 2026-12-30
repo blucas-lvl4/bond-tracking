@@ -26,6 +26,17 @@ All examples use the separate sample workspace. Only the Staff login can save ch
 6. Use **Accounting → Batch tools** to correct the reporting date of a receipt, mark a sample surety check, apply adjustments, return premiums or offset a credit balance with a sample refund. Selections persist across pages and filters. Review the complete selection before confirming. No check, payment or external message is sent.
 7. From a bond's **Ledger**, select entries and print the ledger or linked invoices, or preview the email simulation. Check **History** to compare original and corrected entries. Under **Reports**, change the aging cutoff and grouping, switch the cash receipt date basis, or compare sales, underwriter, subagent and surety estimates. The sample assumptions appear on the reports.
 
+## Accounting walkthrough
+
+Use only fictional payments, references and file names. These steps change the shared editor demo. The Viewer stays read-only. No payment, bank request, email, or check leaves the application.
+
+1. Open **Accounting → Cash receipts**. Find a bond, case or invoice, or choose a result from the list. A single match fills the open amount. Add another invoice for a split. Set the receipt amount, posting date, deposit date, payment method and reference. Allocate manually or choose **Apply oldest first**. Review the remaining balances and any subagent flags, then choose **Post and new**.
+2. Search Accounting for the check number. Select a receipt to see its linked allocations, export the visible entries or open an invoice. From a bond with a balance, **Ledger → Record cash receipt** starts with that bond's earliest due invoice.
+3. In **Batch tools**, filter by bond, invoice, office or date. **Only my entries** uses both the signed-in account and the active demo profile. Select across pages and review the full set. Posting and bank dates are independent. Each correction needs a reason. **Reverse receipts** restores a selected payment with an offsetting entry. Confirm only if you want to keep that reversal in the sample ledger.
+4. Under **Adjustments**, enter an increase or decrease, select the ledger code, and give a reason on each invoice or use the shared reason. **Return premiums** reduces an open balance. **Refund checks** offsets a credit. Each check can have an individual number and date.
+5. Choose **Bulk CR → Try sample rows**. Review accepted receipts, export rejected rows and post the ready items. In **Previous uploads**, filter or sort batches, download rejection summaries, or archive and restore selected uploads. Archiving only changes the list. The posted amounts and audit trail stay intact.
+6. In **Audit log**, filter for **Accounting**, **Receipt corrections and reversals** or **Bulk CR history**. Search by check number or file name and open the event details. Verify totals under **Reports → Cash receipts** with the posting or bank date basis.
+
 ## Sample walkthrough
 
 1. Choose **Migration progress**. Filter by office and review linked notes, invoices, ledger entries, renewals and generated PDF counts. Open a row to inspect that bond. These totals describe the fictional workspace only. Real counts remain under Imports on the encrypted staging host.

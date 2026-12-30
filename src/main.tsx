@@ -419,9 +419,9 @@ function App() {
         id={bond}
         results={results}
         close={() => setBond('')}
-        billing={(id) => {
+        billing={(id, receipt) => {
           setBond('')
-          navigate('Invoices')
+          navigate(receipt ? 'Accounting' : 'Invoices')
           changeOffice('')
           selectBilling(id)
         }}

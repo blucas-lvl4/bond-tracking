@@ -1950,7 +1950,7 @@ function AttachmentList({
 type PanelProps = Context & {
   id: string
   close: () => void
-  billing: (bondId: string) => void
+  billing: (bondId: string, receipt?: boolean) => void
   results?: DirectoryResults
 }
 export function BondPanel(props: PanelProps) {
@@ -2222,6 +2222,12 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
     void log('Opened bond invoices', nameOf(b), b.id)
     billing(b.id)
   }
+  const canReceive =
+    data.demo && !data.staging && can(data, 'billing.ledger') && bills.some((row) => row.balance > 0)
+  const receivePayment = () => {
+    void log('Opened cash receipts from bond', nameOf(b), b.id)
+    billing(b.id, true)
+  }
   const sampleActions =
     data.demo && !data.staging && (data.user.role === 'Viewer' || data.user.role === 'Staff' || !!data.access)
   function printStatement() {
@@ -2396,6 +2402,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                 },
               ],
               canViewBilling && ['View invoices', <DollarSign />, viewLedger],
+              canReceive && ['Record cash receipt', <DollarSign />, receivePayment],
               canViewHistory && ['View history', <History />, () => show('History')],
             ]}
           />
@@ -2660,7 +2667,17 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                 ]}
               />
             </Section>
-            <Section title="Ledger entries" icon={<FileText />}>
+            <Section
+              title="Ledger entries"
+              icon={<FileText />}
+              action={
+                canReceive ? (
+                  <button className="bs-link" onClick={receivePayment}>
+                    Record cash receipt <ArrowRight size={14} />
+                  </button>
+                ) : undefined
+              }
+            >
               {!bills.length ? (
                 <Empty>{source ? 'No invoices created here.' : 'No invoices on this bond.'}</Empty>
               ) : (

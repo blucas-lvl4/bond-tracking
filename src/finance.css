@@ -56,6 +56,44 @@
   padding: 0;
   overflow: hidden;
 }
+.fin-workflows {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: -3px 0 15px;
+}
+.fin-workflows button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  padding: 8px 12px;
+  border-radius: 8px;
+  color: var(--secondary);
+  font-weight: 550;
+  font-size: 13px;
+}
+.fin-workflows svg {
+  width: 15px;
+  height: 15px;
+  color: var(--accent);
+}
+.fin-workflows button:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.fin-workflows .fin-short,
+.fin-list .fin-short {
+  color: var(--amber);
+}
+.fin-list td small {
+  display: block;
+  font-size: 12px;
+  margin-top: 3px;
+}
 .fin-toolbar {
   padding: 16px 18px;
 }
@@ -284,6 +322,24 @@
 }
 .fin-detail p {
   margin-bottom: 0;
+}
+.fin-modal:has(.fin-receipt-totals) {
+  width: min(790px, 100%);
+}
+.fin-receipt-totals {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-block: 0 16px;
+  gap: 10px;
+}
+.fin-receipt-totals strong {
+  font-size: clamp(15px, 2.3vw, 21px);
+  letter-spacing: -0.03em;
+}
+.fin-receipt-totals div:last-child strong {
+  color: var(--accent);
+}
+.fin-receipt-totals + p {
+  margin-bottom: 10px;
 }
 @container finance (max-width: 820px) {
   .fin-stats {

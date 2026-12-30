@@ -147,6 +147,11 @@ export class Store {
         Object.assign(e, {
           originalDate: e.date,
           date: corrected.date,
+          originalDepositDate: e.depositDate || '',
+          depositDate: corrected.depositDate ?? e.depositDate,
+          reversedBy: corrected.reversedBy,
+          reversalDate: corrected.reversalDate,
+          reversalReason: corrected.reversalReason,
           suretyCheck: corrected.suretyCheck,
           checkPayee: corrected.checkPayee,
           checkPercent: corrected.checkPercent,

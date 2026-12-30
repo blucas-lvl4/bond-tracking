@@ -774,6 +774,15 @@ type Event = Audit
 const display = (v: unknown) =>
   typeof v === 'object' && v ? JSON.stringify(v) : v == null || v === '' ? '—' : String(v)
 const adminEvents = ['adminuser', 'adminrole', 'adminoffice', 'admincode']
+const accountingEvents = ['entry', 'invoice', 'receiptInfo', 'receiptBatch', 'bulkArchive']
+function matchesAuditCategory(event: Event, category: string) {
+  if (!category) return true
+  if (category === 'access') return adminEvents.includes(event.entity)
+  if (category === 'accounting') return accountingEvents.includes(event.entity)
+  if (category === 'uploads')
+    return event.entity === 'bulkArchive' || (event.source === 'server' && event.action === 'Posted Bulk CR')
+  return event.entity === category
+}
 function displayChange(data: Data, event: Event, field: string, value: unknown) {
   if (!data.admin || !adminEvents.includes(event.entity) || value == null) return display(value)
   const choices =
@@ -838,10 +847,29 @@ function AuditEvents({ openBond, log, data, accessHistory }: AuditContext) {
   useLogFilter(log, 'Filtered audit log', [actor, category, day, search].filter(Boolean).join(' · '))
   const rows = events.filter(
     (e) =>
-      (!category || (category === 'access' ? adminEvents.includes(e.entity) : e.entity === category)) &&
+      matchesAuditCategory(e, category) &&
       (!actor || e.actor === actor) &&
       (!day || iso(new Date(e.at)) === day) &&
-      [e.action, e.actor, e.target, e.source, e.bondId, e.entityId]
+      [
+        e.action,
+        e.actor,
+        e.target,
+        e.source,
+        e.bondId,
+        e.entityId,
+        ...(accountingEvents.includes(e.entity)
+          ? [
+              'reference',
+              'returnCheck',
+              'reason',
+              'suretyCheck',
+              'fileName',
+              'reversalReason',
+              'receiptGroup',
+              'batchId',
+            ].map((k) => e.changes[k]?.[1])
+          : []),
+      ]
         .join(' ')
         .toLowerCase()
         .includes(search.toLowerCase()),
@@ -913,7 +941,7 @@ function AuditEvents({ openBond, log, data, accessHistory }: AuditContext) {
               }}
             />
           </label>
-          {data.admin && (
+          {(can(data, 'system.manage') || can(data, 'billing.read')) && (
             <select
               aria-label="Event category"
               value={category}
@@ -923,11 +951,25 @@ function AuditEvents({ openBond, log, data, accessHistory }: AuditContext) {
               }}
             >
               <option value="">All activity</option>
-              <option value="access">Access changes</option>
-              <option value="adminuser">User changes</option>
-              <option value="adminrole">Role changes</option>
-              <option value="adminoffice">Office changes</option>
-              <option value="admincode">Code changes</option>
+              {can(data, 'billing.read') && (
+                <>
+                  <option value="accounting">Accounting</option>
+                  <option value="entry">Ledger entries</option>
+                  <option value="receiptInfo">Receipt corrections and reversals</option>
+                  {can(data, 'billing.bulk') && (!data.access || data.access.allOffices) && (
+                    <option value="uploads">Bulk CR history</option>
+                  )}
+                </>
+              )}
+              {can(data, 'system.manage') && (
+                <>
+                  <option value="access">Access changes</option>
+                  <option value="adminuser">User changes</option>
+                  <option value="adminrole">Role changes</option>
+                  <option value="adminoffice">Office changes</option>
+                  <option value="admincode">Code changes</option>
+                </>
+              )}
             </select>
           )}
           <select

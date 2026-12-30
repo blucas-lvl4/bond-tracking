@@ -45,6 +45,7 @@ const demoActions = new Set([
   'invoice',
   'entry',
   'receipts',
+  'bulkarchive',
   'receiptupdate',
   'ledgerbatch',
   'reference',

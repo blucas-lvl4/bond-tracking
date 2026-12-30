@@ -1,8 +1,13 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import {
   ArrowUpRight,
+  ArrowDownToLine,
+  CalendarClock,
+  SlidersHorizontal,
+  Undo2,
+  ReceiptText,
   BookOpen,
   Check,
   ChevronLeft,
@@ -21,9 +26,15 @@ import { ledgerOptions } from './codeTables'
 import { InvoiceHeading, InvoiceInstructions, InvoicePreview } from './InvoiceSettings'
 import { QuickBooks } from './QuickBooks'
 import { InvoiceBatch } from './InvoiceBatch'
-import { AccountingBatches } from './AccountingBatches'
-import { BulkReceipts } from './BulkReceipts'
+import type { Mode } from './AccountingBatches'
+import { entryLabel } from './ledgerLabels'
 import './finance.css'
+
+const AccountingBatches = lazy(async () => ({
+  default: (await import('./AccountingBatches')).AccountingBatches,
+}))
+const BulkReceipts = lazy(async () => ({ default: (await import('./BulkReceipts')).BulkReceipts }))
+const CashReceipts = lazy(async () => ({ default: (await import('./CashReceipts')).CashReceipts }))
 
 const batches = ['Daily', 'Bi-monthly', 'Monthly', '120+ Daily', 'Email']
 const kinds: Entry['kind'][] = ['Receipt', 'Adjustment', 'Return premium']
@@ -366,7 +377,7 @@ function PaperInvoice({ bill, demo, office }: { bill: Bill; demo: boolean; offic
             <tr key={e.id}>
               <td>{date(e.date)}</td>
               <td>
-                {e.kind}
+                {entryLabel(e)}
                 <LedgerCode code={e.ledgerCode} />
               </td>
               <td>{usd(signed(e))}</td>
@@ -790,6 +801,7 @@ function InvoiceDetail({
   close,
   edit,
   pay,
+  receive,
   print,
   simulate,
 }: {
@@ -798,6 +810,7 @@ function InvoiceDetail({
   close: () => void
   edit: () => void
   pay: () => void
+  receive?: () => void
   print: () => void
   simulate?: () => void
 }) {
@@ -897,13 +910,24 @@ function InvoiceDetail({
                 <tr key={e.id}>
                   <td>{date(e.date)}</td>
                   <td>
-                    {e.kind}
+                    {entryLabel(e)}
                     <LedgerCode code={e.ledgerCode} />
                     <small>
                       {[e.reference, e.paidBy, e.depositDate && 'Deposit ' + date(e.depositDate)]
                         .filter(Boolean)
                         .join(' · ')}
                     </small>
+                    {e.reversalReason && <small>Reversal · {e.reversalReason}</small>}
+                    {e.shortPayReview && !e.reversedBy && (
+                      <small>Possible subagent short pay at posting</small>
+                    )}
+                    {e.postedBy && <small>Entered by {e.postedBy}</small>}
+                    {e.originalDate && e.originalDate !== e.date && (
+                      <small>Original post date {date(e.originalDate)}</small>
+                    )}
+                    {e.originalDepositDate !== undefined && e.originalDepositDate !== e.depositDate && (
+                      <small>Original bank date {date(e.originalDepositDate)}</small>
+                    )}
                   </td>
                   <td>{usd(signed(e))}</td>
                 </tr>
@@ -946,9 +970,14 @@ function InvoiceDetail({
               Print invoice
             </button>
             {can(ctx.data, 'billing.ledger') && (
-              <button type="button" className="btn primary" onClick={pay}>
+              <button type="button" className={receive ? 'btn' : 'btn primary'} onClick={pay}>
                 <Plus size={16} />
                 Record entry
+              </button>
+            )}
+            {receive && (
+              <button type="button" className="btn primary" onClick={receive}>
+                <ReceiptText size={16} /> Cash receipt
               </button>
             )}
           </>
@@ -959,6 +988,144 @@ function InvoiceDetail({
 }
 
 type LedgerRow = { bill: Bill; date: string; amount: number; type: string; entry?: Entry }
+function ReceiptDetail({
+  entry,
+  receipts,
+  scope,
+  close,
+  detail,
+  log,
+}: {
+  entry: Entry
+  receipts: LedgerRow[]
+  scope: string
+  close: () => void
+  detail: (id: string) => void
+  log: Context['log']
+}) {
+  // Scope to the currently visible ledger. Never infer group membership from
+  // the check number, which may be shared by unrelated receipts.
+  const group = receipts.flatMap(({ bill, entry: e }) =>
+    e &&
+    (entry.receiptGroup
+      ? e.receiptGroup === entry.receiptGroup
+      : (e.reversalOf || e.id) === (entry.reversalOf || entry.id))
+      ? [{ bill, e }]
+      : [],
+  )
+  const applied = sum(group, ({ e }) => (e.reversalOf ? 0 : cents(e.amount)))
+  const net = sum(group, ({ e }) => cents(e.amount))
+  const exportLines = () => {
+    void log('Exported receipt allocations', scope + ' · ' + group.length + ' entries')
+    downloadCSV('cash-receipt-' + iso(), [
+      [
+        'Invoice',
+        'Bond',
+        'Office',
+        'Type',
+        'Posted',
+        'Bank date',
+        'Method or payer',
+        'Reference',
+        'Code',
+        'Entered by',
+        'Reason for reversal',
+        'Amount',
+      ],
+      ...group.map(({ bill, e }) => [
+        bill.invoice.number,
+        bondName(bill.bond),
+        bill.bond.office,
+        entryLabel(e),
+        e.date,
+        e.depositDate,
+        e.paidBy,
+        e.reference,
+        e.ledgerCode || '',
+        e.postedBy || '',
+        e.reversalReason || '',
+        e.amount,
+      ]),
+    ])
+  }
+  return (
+    <Modal
+      title="Cash receipt details"
+      subtitle={[entry.reference, entry.paidBy, scope].filter(Boolean).join(' · ')}
+      close={close}
+    >
+      <div className="dialog-body fin-detail">
+        <div className="fin-detail-grid fin-receipt-totals">
+          <div>
+            <small>Applied</small>
+            <strong>{usd(applied)}</strong>
+          </div>
+          <div>
+            <small>Reversed</small>
+            <strong>{usd(applied - net)}</strong>
+          </div>
+          <div>
+            <small>Net receipt</small>
+            <strong>{usd(net)}</strong>
+          </div>
+        </div>
+        <p className="muted">Includes linked entries within the current office and bond scope.</p>
+        <div className="table-scroll">
+          <table aria-label="Linked receipt entries">
+            <thead>
+              <tr>
+                <th>Invoice / Bond</th>
+                <th>Entry</th>
+                <th>Posted</th>
+                <th>Bank date</th>
+                <th>Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {group.map(({ bill, e }) => (
+                <tr key={e.id}>
+                  <td>
+                    <button className="fin-link" onClick={() => detail(bill.invoice.id)}>
+                      {bill.invoice.number}
+                    </button>
+                    <small>
+                      {bondName(bill.bond)} · {bill.bond.office}
+                    </small>
+                  </td>
+                  <td>
+                    {entryLabel(e)}
+                    {e.postedBy && <small>{e.postedBy}</small>}
+                    {e.reversalReason && <small>{e.reversalReason}</small>}
+                    {e.shortPayReview && !e.reversedBy && <small>Possible short pay at posting</small>}
+                  </td>
+                  <td>
+                    {date(e.date)}
+                    {e.originalDate && e.originalDate !== e.date && <small>Was {date(e.originalDate)}</small>}
+                  </td>
+                  <td>
+                    {date(e.depositDate)}
+                    {e.originalDepositDate !== undefined && e.originalDepositDate !== e.depositDate && (
+                      <small>Was {date(e.originalDepositDate)}</small>
+                    )}
+                  </td>
+                  <td>{usd(cents(e.amount))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <footer className="dialog-foot">
+        <button type="button" className="btn" onClick={exportLines}>
+          <Download size={16} /> Export CSV
+        </button>
+        <button type="button" className="btn primary" onClick={close}>
+          Done
+        </button>
+      </footer>
+    </Modal>
+  )
+}
 function ledger(posted: Bill[]) {
   const rows: LedgerRow[] = []
   for (const bill of posted) {
@@ -971,7 +1138,11 @@ function ledger(posted: Bill[]) {
 type FinanceProps = Context & { page: 'Invoices' | 'Accounting'; bondId: string; clearBond: () => void }
 export function Finance(props: FinanceProps) {
   if (!can(props.data, 'billing.read')) return null
-  return <FinanceView key={props.page + '-' + props.bondId} {...props} />
+  return (
+    <Suspense fallback={<p className="muted">Loading accounting tools…</p>}>
+      <FinanceView key={props.page + '-' + props.bondId} {...props} />
+    </Suspense>
+  )
 }
 function FinanceView(ctx: FinanceProps) {
   const { page, bondId, clearBond, data, openBond, log } = ctx
@@ -983,14 +1154,24 @@ function FinanceView(ctx: FinanceProps) {
   const accounting = page === 'Accounting'
   const canBatch =
     canPost &&
-    ['billing.adjust', 'billing.dates', 'billing.return', 'billing.checks'].some((p) => can(data, p))
+    [
+      'billing.adjust',
+      'billing.dates',
+      'billing.bankDates',
+      'billing.reverse',
+      'billing.return',
+      'billing.checks',
+    ].some((p) => can(data, p))
   const canImport =
     accounting &&
     sample &&
     canPost &&
     can(data, 'billing.bulk') &&
     (data.user.role === 'Staff' || !!data.access)
-  const [batchTools, setBatchTools] = useState(false)
+  const [batchTools, setBatchTools] = useState<Mode | 'default' | null>(null)
+  const [cash, setCash] = useState<string | null>(() =>
+    accounting && bondId ? (posted.filter((b) => b.balance > 0).sort(byDue)[0]?.invoice.id ?? '') : null,
+  )
   const [bulk, setBulk] = useState(false)
   const { print, layout } = usePrint(log)
   const [query, setQuery] = useState('')
@@ -998,13 +1179,16 @@ function FinanceView(ctx: FinanceProps) {
   const [batch, setBatch] = useState('')
   const [period, setPeriod] = useState('')
   const [offset, setOffset] = useState(0)
-  const [modal, setModal] = useState<'draft' | 'entry' | 'detail' | 'batch' | ''>('')
+  const [modal, setModal] = useState<'draft' | 'entry' | 'detail' | 'batch' | 'receipt' | ''>('')
   const [id, setId] = useState('')
   const selected = bills.find((b) => b.invoice.id === id)
   const transactions = useMemo(() => ledger(posted), [posted])
   const open = posted.filter((b) => b.balance > 0)
   const past = open.filter((b) => b.daysLate > 0)
   const receipts = transactions.filter((t) => t.type === 'Receipt')
+  const selectedReceipt = modal === 'receipt' ? receipts.find((t) => t.entry?.id === id)?.entry : undefined
+  const activeReceipts = receipts.filter((t) => !t.entry?.reversalOf && !t.entry?.reversedBy)
+  const flags = activeReceipts.filter((t) => t.entry?.shortPayReview && t.bill.balance > 0)
   const drafts = bills.filter((b) => b.invoice.status === 'Draft')
   const byStatus = (b: Bill) =>
     !filter ||
@@ -1026,10 +1210,25 @@ function FinanceView(ctx: FinanceProps) {
   const printable = rows.filter((b) => b.invoice.status === 'Posted')
   const items = transactions.filter(
     (t) =>
-      (!filter || t.type === filter) &&
+      (!filter ||
+        t.type === filter ||
+        (filter === 'Reversals' && t.entry?.reversalOf) ||
+        (filter === 'Short pay review' &&
+          t.entry?.shortPayReview &&
+          !t.entry.reversedBy &&
+          t.bill.balance > 0) ||
+        (filter === 'Refund checks' && t.entry?.refund)) &&
       (!period || t.date.startsWith(period)) &&
       (matches(t.bill, query) ||
-        includes(query, t.entry?.reference, t.entry?.paidBy, (t.entry ?? t.bill.invoice).ledgerCode)),
+        includes(
+          query,
+          t.entry?.reference,
+          t.entry?.paidBy,
+          t.entry?.postedBy,
+          t.entry?.suretyCheck,
+          t.entry?.reversalReason,
+          (t.entry ?? t.bill.invoice).ledgerCode,
+        )),
   )
   const count = accounting ? items.length : rows.length
   const size = 20
@@ -1130,14 +1329,37 @@ function FinanceView(ctx: FinanceProps) {
     setQuickBooks(bill?.invoice.id ?? '')
     void log('Opened QuickBooks simulation', bill?.invoice.number || scope, bill?.bond.id || bondId)
   }
+  function receive(bill?: Bill) {
+    close()
+    setCash(bill?.invoice.id ?? '')
+    void log('Opened cash receipts', bill?.invoice.number || scope, bill?.bond.id || bondId)
+  }
+  function launchBatch(mode: Mode | 'default') {
+    setBatchTools(mode)
+    void log('Opened accounting batch tools', scope + (mode === 'default' ? '' : ' · ' + mode), bondId)
+  }
+  if (sample && canPost && cash !== null)
+    return (
+      <CashReceipts
+        key={ctx.office}
+        ctx={ctx}
+        posted={posted}
+        initialId={cash}
+        close={() => {
+          setCash(null)
+          void log('Closed cash receipts', scope, bondId)
+        }}
+      />
+    )
   if (accounting && sample && canBatch && batchTools)
     return (
       <AccountingBatches
         key={ctx.office}
+        initialMode={batchTools === 'default' ? undefined : batchTools}
         posted={posted}
         ctx={ctx}
         close={() => {
-          setBatchTools(false)
+          setBatchTools(null)
           void log('Closed accounting batch tools', scope)
         }}
       />
@@ -1189,8 +1411,7 @@ function FinanceView(ctx: FinanceProps) {
             <button
               className="btn"
               onClick={() => {
-                setBatchTools(true)
-                void log('Opened accounting batch tools', scope)
+                launchBatch('default')
               }}
             >
               <FileText /> Batch tools
@@ -1240,12 +1461,17 @@ function FinanceView(ctx: FinanceProps) {
           )}
           {(accounting ? canPost : canInvoice) && (
             <button
-              className="btn primary"
+              className={accounting && sample ? 'btn' : 'btn primary'}
               disabled={accounting ? !posted.length : !bonds.some((b) => !b.flags.includes('No invoice'))}
               onClick={() => start(accounting ? 'entry' : 'draft')}
             >
               <Plus size={17} />
               {accounting ? 'Record entry' : 'New invoice'}
+            </button>
+          )}
+          {sample && accounting && canPost && (
+            <button className="btn primary" onClick={() => receive()}>
+              <ReceiptText size={17} /> Cash receipts
             </button>
           )}
         </div>
@@ -1264,7 +1490,11 @@ function FinanceView(ctx: FinanceProps) {
         <div className="panel">
           <span>Cash receipts</span>
           <strong>{usd(-sum(receipts, (r) => r.amount))}</strong>
-          <small>{receipts.length} posted payments</small>
+          <small>
+            {activeReceipts.length} payments
+            {activeReceipts.length !== receipts.length &&
+              ' · ' + (receipts.length - activeReceipts.length) / 2 + ' reversed'}
+          </small>
         </div>
         {accounting ? (
           <div className="panel">
@@ -1287,6 +1517,47 @@ function FinanceView(ctx: FinanceProps) {
           </div>
         )}
       </div>
+      {accounting && sample && canPost && (canBatch || flags.length > 0) && (
+        <nav className="fin-workflows" aria-label="Accounting shortcuts">
+          {can(data, 'billing.dates') && (
+            <button onClick={() => launchBatch('CR post dates')}>
+              <CalendarClock /> CR post dates
+            </button>
+          )}
+          {can(data, 'billing.bankDates') && (
+            <button onClick={() => launchBatch('CR bank dates')}>
+              <ArrowDownToLine /> Bank dates
+            </button>
+          )}
+          {can(data, 'billing.adjust') && (
+            <button onClick={() => launchBatch('Adjustments')}>
+              <SlidersHorizontal /> Adjustments
+            </button>
+          )}
+          {can(data, 'billing.return') && (
+            <button onClick={() => launchBatch('Return premiums')}>
+              <ReceiptText /> Return premiums
+            </button>
+          )}
+          {can(data, 'billing.reverse') && (
+            <button onClick={() => launchBatch('Reverse receipts')}>
+              <Undo2 /> Reverse receipts
+            </button>
+          )}
+          {flags.length > 0 && (
+            <button
+              className="fin-short"
+              onClick={() => {
+                setQuery('')
+                setPeriod('')
+                setFilter('Short pay review')
+              }}
+            >
+              Short pay review · {flags.length}
+            </button>
+          )}
+        </nav>
+      )}
       <section className="panel fin-list">
         <div className="fin-toolbar">
           <SearchField
@@ -1318,7 +1589,7 @@ function FinanceView(ctx: FinanceProps) {
           >
             <option value="">{accounting ? 'All entries' : 'All statuses'}</option>
             {(accounting
-              ? ['Invoice', ...kinds]
+              ? ['Invoice', ...kinds, ...(sample ? ['Reversals', 'Short pay review', 'Refund checks'] : [])]
               : ['Draft', 'Open', 'Paid', 'Past due', '120+ days', 'Credit']
             ).map((f) => (
               <option key={f}>{f}</option>
@@ -1358,13 +1629,34 @@ function FinanceView(ctx: FinanceProps) {
                     <tr key={t.entry?.id || t.bill.invoice.id}>
                       <td>{date(t.date)}</td>
                       <td>
-                        {t.type}
+                        {sample && t.entry?.kind === 'Receipt' ? (
+                          <button
+                            className="fin-link"
+                            onClick={() => {
+                              setId(t.entry!.id)
+                              setModal('receipt')
+                              void log('Viewed receipt allocations', t.bill.invoice.number, t.bill.bond.id)
+                            }}
+                          >
+                            {entryLabel(t.entry)}
+                          </button>
+                        ) : t.entry ? (
+                          entryLabel(t.entry)
+                        ) : (
+                          t.type
+                        )}
+                        {t.entry?.shortPayReview && !t.entry.reversedBy && t.bill.balance > 0 && (
+                          <small className="fin-short">Review short pay</small>
+                        )}
                         <LedgerCode code={(t.entry ?? t.bill.invoice).ledgerCode} />
                       </td>
                       <td>{link(t.bill)}</td>
                       <td>{bondLink(t.bill.bond)}</td>
                       <td>{t.bill.principal?.name}</td>
-                      <td>{t.entry?.reference || '—'}</td>
+                      <td>
+                        {t.entry?.reference || '—'}
+                        {t.entry?.depositDate && <small>Bank · {date(t.entry.depositDate)}</small>}
+                      </td>
                       <td className="fin-money" style={{ color: t.amount < 0 ? 'var(--green)' : undefined }}>
                         {usd(t.amount)}
                       </td>
@@ -1433,6 +1725,16 @@ function FinanceView(ctx: FinanceProps) {
               : 'Use the QuickBooks Online demo to simulate invoice delivery and payments.'
             : 'Invoices stay in Bond Services. QuickBooks Online and email delivery are not connected.'}
       </p>
+      {sample && selectedReceipt && (
+        <ReceiptDetail
+          entry={selectedReceipt}
+          receipts={receipts}
+          scope={scope}
+          detail={detail}
+          close={close}
+          log={log}
+        />
+      )}
       {sample && !accounting && modal === 'batch' && (
         <Modal
           title="Invoice batch review"
@@ -1462,6 +1764,7 @@ function FinanceView(ctx: FinanceProps) {
           close={close}
           edit={() => start('draft', selected)}
           pay={() => start('entry', selected)}
+          receive={sample && canPost && selected.balance > 0 ? () => receive(selected) : undefined}
           print={() => printInvoices([selected])}
           simulate={sample ? () => simulate(selected) : undefined}
         />
@@ -1603,7 +1906,11 @@ function buildReport(
           bondName(t.bill.bond),
           t.bill.invoice.number,
           date(t.date),
-          cash ? t.entry?.paidBy || '—' : t.type,
+          cash
+            ? [t.entry?.paidBy, t.entry?.reversalOf && 'Reversal'].filter(Boolean).join(' · ') || '—'
+            : t.entry
+              ? entryLabel(t.entry)
+              : t.type,
           t.entry?.reference || '—',
           cash ? date(t.entry?.depositDate || '') : principal(t.bill.bond),
           usd(value(t)),

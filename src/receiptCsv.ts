@@ -136,16 +136,61 @@ export function previewReceipts(rows: ReceiptRow[], bills: Bill[], settlement: s
   return { review, entries, rejected, total }
 }
 
+export function receiptFileName(name: string) {
+  const base = name
+    .split(/[\\/]/)
+    .at(-1)!
+    .replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, '')
+    .trim()
+  if (!base || /^\.csv$/i.test(base)) return 'receipts.csv'
+  if (base.length <= 160) return base
+  return (
+    base
+      .slice(0, 156)
+      .replace(/[\ud800-\udbff]$/, '')
+      .trimEnd() + '.csv'
+  )
+}
+
 export function previousUploads(events: Audit[]) {
+  // History is newest first. Only server-side actions can affect a batch.
+  const archived = new Map<string, boolean>()
+  for (const e of events) {
+    if (e.source !== 'server' || e.entity !== 'bulkArchive' || archived.has(e.entityId)) continue
+    const flag = e.changes.archived?.[1]
+    if (typeof flag === 'boolean') archived.set(e.entityId, flag)
+  }
   return events
     .filter((e) => e.source === 'server' && e.action === 'Posted Bulk CR' && e.entity === 'entry')
-    .map(({ id, at, actor, changes }) => ({
-      id,
-      at,
-      actor,
-      settlement: changes.settlement[1] as string,
-      posted: changes.posted[1] as number,
-      total: changes.totalCents[1] as number,
-      rejected: changes.rejected[1] as Rejection[],
-    }))
+    .map(({ id, at, actor, changes }) => {
+      const rejected = changes.rejected[1] as Rejection[]
+      const fileName = changes.fileName?.[1]
+      const status = changes.status?.[1]
+      return {
+        id,
+        at,
+        actor,
+        fileName: typeof fileName === 'string' && fileName ? fileName : '',
+        status:
+          status === 'Processed' || status === 'Completed'
+            ? status
+            : rejected.length
+              ? 'Processed'
+              : 'Completed',
+        archived: archived.get(String(id)) ?? false,
+        settlement: changes.settlement[1] as string,
+        posted: changes.posted[1] as number,
+        total: changes.totalCents[1] as number,
+        rejected,
+      }
+    })
+}
+
+export function rejectionReport(uploads: ReturnType<typeof previousUploads>) {
+  return [
+    ['Batch', 'File name', 'Uploaded (UTC)', 'Settlement', 'Row', 'Reason'],
+    ...uploads.flatMap((b) =>
+      b.rejected.map((r) => ['CR-' + b.id, b.fileName, b.at, b.settlement, r.row, reasons[r.code]]),
+    ),
+  ]
 }

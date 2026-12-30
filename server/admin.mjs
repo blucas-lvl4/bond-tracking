@@ -116,7 +116,11 @@ export function readAdmin(store) {
         if (old.has('reports.read')) for (const id of grants) if (id.startsWith('reports.')) old.add(id)
         if (old.has('parties.edit')) for (const p of catalog) if (p.partyTypes) old.add(p.id)
         if (old.has('maintenance.edit')) for (const p of catalog) if (p.referenceKind) old.add(p.id)
-        for (const p of catalog) if (p.parent && old.has(p.parent)) old.add(p.id)
+        for (const p of catalog) {
+          // Older posting grants never included reversal or bank-date authority.
+          if (row && ['billing.reverse', 'billing.bankDates'].includes(p.id)) continue
+          if (p.parent && old.has(p.parent)) old.add(p.id)
+        }
         role.permissions = grants.filter((id) => old.has(id))
       }
     }
@@ -151,6 +155,9 @@ export function readAdmin(store) {
       )
     }
   }
+  // Keep the administrator editor in sync when the permission catalog grows.
+  for (const role of config.roles)
+    if (role.permissions.includes('system.manage')) role.permissions = [...grants]
   return config
 }
 

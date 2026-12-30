@@ -3,6 +3,7 @@ import { createPortal, flushSync } from 'react-dom'
 import { BookOpen, Mail, Printer } from 'lucide-react'
 import type { Bond, Context, Entry, Invoice } from './types'
 import { date, iso } from './common'
+import { entryLabel } from './ledgerLabels'
 import './bond-ledger.css'
 
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
@@ -97,13 +98,19 @@ function Lines({
             )}
             <td>{date(day)}</td>
             <td>
-              <strong>{e?.kind || 'Invoice'}</strong> · {i.number}
+              <strong>{e ? entryLabel(e) : 'Invoice'}</strong> · {i.number}
               {e ? (
                 <>
                   <small>{[e.reference, e.paidBy].filter(Boolean).join(' · ') || i.description}</small>
+                  {e.ledgerCode && <small>Ledger code · {e.ledgerCode}</small>}
+                  {e.reversalReason && <small>Reversal · {e.reversalReason}</small>}
+                  {e.shortPayReview && !e.reversedBy && <small>Possible subagent short pay at posting</small>}
                   {e.kind === 'Receipt' && (
                     <>
                       <small>Bank date {date(e.depositDate)}</small>
+                      {e.originalDepositDate !== undefined && e.originalDepositDate !== e.depositDate && (
+                        <small>Original bank date {date(e.originalDepositDate)}</small>
+                      )}
                       <small>
                         Paid surety {date(e.suretyDate || '')} · Check {e.suretyCheck || '—'}
                       </small>

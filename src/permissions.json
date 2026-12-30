@@ -145,6 +145,20 @@
     "parent": "billing.ledger"
   },
   {
+    "id": "billing.bankDates",
+    "group": "Finance",
+    "label": "Correct bank dates",
+    "description": "Correct receipt deposit dates with a reason.",
+    "parent": "billing.ledger"
+  },
+  {
+    "id": "billing.reverse",
+    "group": "Finance",
+    "label": "Reverse cash receipts",
+    "description": "Offset an eligible receipt in full and reopen the balance.",
+    "parent": "billing.ledger"
+  },
+  {
     "id": "billing.checks",
     "group": "Finance",
     "label": "Update surety checks",

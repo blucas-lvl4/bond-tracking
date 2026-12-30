@@ -137,7 +137,19 @@ export type Entry = {
   depositDate: string
   postedBy?: string
   postedById?: string
+  postedProfileId?: string
   originalDate?: string
+  originalDepositDate?: string
+  reversalOf?: string
+  reversedBy?: string
+  reversalReason?: string
+  reversalDate?: string
+  receiptGroup?: string
+  shortPayReview?: boolean
+  shortPayChecked?: boolean
+  returnCheck?: string
+  returnCheckDate?: string
+  refund?: boolean
   suretyDate?: string
   suretyCheck?: string
   checkPayee?: string

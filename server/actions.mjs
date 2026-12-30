@@ -1,4 +1,5 @@
 import { sampleDetails, receiptUpdate, ledgerBatch } from './demo-workflows.mjs'
+import { archiveUploads, ledgerBalance, postCashReceipt } from './cash-receipts.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { check, Problem } from './store.mjs'
 import { attachLedger, validateChoice } from './code-tables.mjs'
@@ -119,7 +120,7 @@ function numberForInvoice(store) {
   return 'INV-' + next
 }
 
-function record(store, user, kind, input) {
+function record(store, user, kind, input, options = {}) {
   check(input && typeof input === 'object' && !Array.isArray(input), 'Expected a record.')
   check(Object.hasOwn(fields, kind), 'Unknown action.')
   const old = input.id ? store.read(kind, input.id) : null
@@ -130,7 +131,8 @@ function record(store, user, kind, input) {
     row[key] = string(input[key] ?? '', key, max)
   }
   sampleDetails(store, kind, row, input, old, { string, date })
-  const demoConfig = editableDemo(store, user) && kind !== 'note' ? readAdmin(store) : undefined
+  const demoConfig =
+    options.config ?? (editableDemo(store, user) && kind !== 'note' ? readAdmin(store) : undefined)
   if (demoConfig) {
     if (kind === 'invoice' || kind === 'entry') attachLedger(demoConfig.codes, kind, row, input, old)
     if (kind === 'reference' && row.kind === 'Court')
@@ -253,20 +255,19 @@ function record(store, user, kind, input) {
       if (store.demo && !store.staging) {
         row.postedBy = user.name
         row.postedById = user.id
+        if (user.access) row.postedProfileId = user.access.id
+        Object.assign(row, options.details)
       }
       const adjustment = row.kind === 'Adjustment'
       row.amount = money(input.amount, 'ledger amount', adjustment)
       required(row.amount, 'A nonzero amount')
       date(row.date, 'posting')
       date(row.depositDate, 'deposit', true)
-      const prior = store.db.prepare(
-        `SELECT body FROM active_records WHERE kind='entry' AND body->>'invoiceId'=?`,
+      const remaining = ledgerBalance(store, invoice)
+      check(
+        Number.isSafeInteger(remaining + (adjustment ? 1 : -1) * cents(row.amount)),
+        'Amount exceeds supported precision.',
       )
-      let remaining = cents(invoice.amount)
-      for (const item of prior.iterate(invoice.id)) {
-        const entry = JSON.parse(item.body)
-        remaining += (entry.kind === 'Adjustment' ? 1 : -1) * cents(entry.amount)
-      }
       check(adjustment || cents(row.amount) <= remaining, 'Amount exceeds the outstanding balance.', 409)
       bondId = invoice.bondId
       target = invoice.number
@@ -465,17 +466,32 @@ export function perform(store, user, action, input) {
       return ''
     }
     requireWriter(user)
+    if (action === 'bulkarchive') {
+      check(editableDemo(store, user), 'Upload history is available only in the editable demo.', 403)
+      return archiveUploads(store, user, input)
+    }
     if (action === 'receiptupdate') return receiptUpdate(store, user, input, { string, date })
     if (action === 'ledgerbatch')
-      return ledgerBatch(store, user, input, { record, date, string, money, cents })
+      return ledgerBatch(store, user, input, {
+        record,
+        date,
+        string,
+        money,
+        cents,
+        config: editableDemo(store, user) ? readAdmin(store) : undefined,
+      })
     if (action === 'renew' || action === 'issue') return lifecycle(store, user, action, input)
     if (action === 'receipts') {
       check(
         Array.isArray(input.entries) && input.entries.length && input.entries.length <= 500,
         'Include 1 to 500 receipts per batch.',
       )
+      const config = editableDemo(store, user) ? readAdmin(store) : undefined
+      if (input.cashReceipt !== undefined)
+        return postCashReceipt(store, user, input, { record, config, money, string, date })
       const bulk = input.bulkCR
       const rejected = []
+      let fileName = ''
       let priorReceipts
       if (bulk !== undefined) {
         check(
@@ -486,6 +502,13 @@ export function perform(store, user, action, input) {
           403,
         )
         check(bulk && Array.isArray(bulk.rejected), 'Missing Bulk CR review.')
+        if (bulk.fileName !== undefined) {
+          fileName = string(bulk.fileName, 'file name', 160)
+          check(
+            fileName && !/[\\/\x00-\x1f\x7f]/.test(fileName) && !['.', '..'].includes(fileName),
+            'Use the CSV file name without a path.',
+          )
+        }
         date(bulk.settlement, 'settlement')
         const count = input.entries.length + bulk.rejected.length
         check(count <= 500, 'Include up to 500 rows per file.')
@@ -551,7 +574,7 @@ export function perform(store, user, action, input) {
           totalCents += cents(money(entry.amount, 'receipt amount'))
           check(Number.isSafeInteger(totalCents), 'Split this batch into smaller totals.')
         }
-        const id = record(store, user, 'entry', entry)
+        const id = record(store, user, 'entry', entry, { config })
         firstId ??= id
       }
       store.audit(
@@ -567,6 +590,10 @@ export function perform(store, user, action, input) {
                 posted: [null, input.entries.length],
                 totalCents: [null, totalCents],
                 rejected: [null, rejected],
+                ...(fileName && {
+                  fileName: [null, fileName],
+                  status: [null, rejected.length ? 'Processed' : 'Completed'],
+                }),
               }
             : {},
         },

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { check } from './store.mjs'
+import { ledgerBalance } from './cash-receipts.mjs'
 import options from '../src/demo-options.json' with { type: 'json' }
 
 export function sampleDetails(store, kind, row, input, old, { string, date }) {
@@ -84,8 +85,15 @@ export function receiptUpdate(store, user, input, { string, date }) {
   check(store.demo && !store.staging, 'Only available in sample data.', 403)
   const { rows, field } = input
   check(Array.isArray(rows) && rows.length && rows.length <= 500, 'Select 1 to 500 receipts.')
-  check(field === 'date' || field === 'surety', 'Choose a receipt update.')
-  date(input.date, field === 'date' ? 'posting' : 'surety check')
+  const labels = {
+    date: ['posting', 'Corrected receipt post date', 'Updated receipt post dates'],
+    bank: ['bank deposit', 'Corrected receipt bank date', 'Updated receipt bank dates'],
+    surety: ['surety check', 'Recorded sample surety check', 'Applied sample surety checks'],
+    reverse: ['reversal', 'Marked receipt reversed', 'Reversed cash receipts'],
+  }
+  check(typeof field === 'string' && Object.hasOwn(labels, field), 'Choose a receipt update.')
+  const [dateLabel, action, summary] = labels[field]
+  date(input.date, dateLabel)
   const reason = string(input.reason, 'reason', 240)
   check(reason, 'Enter a reason for this batch.')
   const number = field === 'surety' ? string(input.check, 'check number', 80) : ''
@@ -103,6 +111,11 @@ export function receiptUpdate(store, user, input, { string, date }) {
       .get(e.id)
     const previous = old ? JSON.parse(old.body) : null
     check(
+      !e.reversalOf && !previous?.reversedBy && e.amount > 0,
+      'This receipt has already been reversed.',
+      409,
+    )
+    check(
       (previous?.revision || '') === item.revision,
       'A receipt changed. Refresh before trying again.',
       409,
@@ -115,10 +128,55 @@ export function receiptUpdate(store, user, input, { string, date }) {
       suretyCheck: '',
       suretyDate: '',
     }
+    const deposit = prior.depositDate ?? e.depositDate ?? ''
     const next = { ...prior, revision: randomUUID(), batchId, reason }
     if (field === 'date') {
       check(input.date !== prior.date, 'Choose a different post date.')
       next.date = input.date
+    } else if (field === 'bank') {
+      check(input.date !== deposit, 'Choose a different bank date.')
+      next.originalDepositDate = e.depositDate || ''
+      next.depositDate = input.date
+    } else if (field === 'reverse') {
+      check(
+        !prior.suretyCheck && !prior.suretyDate && !e.suretyCheck && !e.suretyDate,
+        'A surety check is linked to this receipt.',
+        409,
+      )
+      check(
+        input.date >= prior.date && input.date >= deposit,
+        'A reversal cannot precede the receipt or deposit.',
+      )
+      // Only this path can create a negative receipt. The original is immutable.
+      const reversal = {
+        id: randomUUID(),
+        invoiceId: invoice.id,
+        kind: 'Receipt',
+        amount: -e.amount,
+        date: input.date,
+        depositDate: deposit ? input.date : '',
+        reference: e.reference || '',
+        paidBy: e.paidBy || '',
+        reversalOf: e.id,
+        reversalReason: reason,
+        batchId,
+        postedBy: user.name,
+        postedById: user.id,
+        ...(user.access && { postedProfileId: user.access.id }),
+        ...(e.ledgerCode && { ledgerCode: e.ledgerCode }),
+        ...(e.receiptGroup && { receiptGroup: e.receiptGroup }),
+      }
+      next.reversedBy = store.save(
+        user,
+        'entry',
+        null,
+        reversal,
+        'Reversed cash receipt',
+        invoice.number,
+        invoice.bondId,
+      )
+      next.reversalDate = input.date
+      next.reversalReason = reason
     } else {
       check(
         !prior.suretyCheck || prior.suretyCheck !== number || prior.suretyDate !== input.date,
@@ -139,65 +197,82 @@ export function receiptUpdate(store, user, input, { string, date }) {
       next.suretyCheck = number
       next.suretyDate = input.date
     }
-    store.save(
-      user,
-      'receiptInfo',
-      previous,
-      next,
-      field === 'date' ? 'Corrected receipt post date' : 'Recorded sample surety check',
-      invoice.number,
-      invoice.bondId,
-    )
+    store.save(user, 'receiptInfo', previous, next, action, invoice.number, invoice.bondId)
   }
-  store.audit(
-    user,
-    field === 'date' ? 'Updated receipt post dates' : 'Applied sample surety checks',
-    rows.length + ' receipts · ' + reason,
-    { entity: 'receiptBatch', entityId: batchId },
-  )
+  store.audit(user, summary, rows.length + ' receipts · ' + reason, {
+    entity: 'receiptBatch',
+    entityId: batchId,
+  })
   return batchId
 }
 
-export function ledgerBatch(store, user, input, { record, date, string, money, cents }) {
+export function ledgerBatch(store, user, input, { record, date, string, money, cents, config }) {
   check(store.demo && !store.staging, 'Only available in sample data.', 403)
   const { rows, kind } = input
   check(Array.isArray(rows) && rows.length && rows.length <= 500, 'Include 1 to 500 invoices.')
   check(['Adjustment', 'Return premium', 'Refund check'].includes(kind), 'Choose a batch type.')
   date(input.date, 'posting')
-  const reference = string(input.reference, 'reason or check number', 220)
-  check(reference, 'Enter a reason or check number.')
+  const reference = string(input.reference ?? '', 'reason or check number', 220)
+  const adjustment = kind === 'Adjustment'
+  const refund = kind === 'Refund check'
+  const defaultCode =
+    !adjustment &&
+    !refund &&
+    config?.codes.some((c) => c.kind === 'ledger' && c.active && c.category === 'Refund' && c.code === '34')
+      ? '34'
+      : undefined
+  const batchId = randomUUID()
   const seen = new Set()
   let first
   for (const item of rows) {
     const i = store.read('invoice', item?.invoiceId)
     check(!seen.has(i.id), 'Include each invoice only once.')
     seen.add(i.id)
-    const entries = store.db.prepare(
-      "SELECT body FROM active_records WHERE kind='entry' AND body->>'invoiceId'=?",
-    )
-    let balance = cents(i.amount)
-    for (const r of entries.iterate(i.id)) {
-      const entry = JSON.parse(r.body)
-      balance += (entry.kind === 'Adjustment' ? 1 : -1) * cents(entry.amount)
-    }
+    const balance = ledgerBalance(store, i)
     check(balance === item.balance, 'An invoice balance changed. Refresh and try again.', 409)
-    const amount = money(item.amount, 'batch amount', kind === 'Adjustment')
-    if (kind === 'Refund check')
-      check(balance < 0 && cents(amount) <= -balance, 'Refund exceeds the invoice credit.')
-    const id = record(store, user, 'entry', {
-      invoiceId: i.id,
-      kind: kind === 'Refund check' ? 'Adjustment' : kind,
-      amount,
-      date: input.date,
-      reference: kind === 'Refund check' ? 'Refund check · ' + reference : reference,
-    })
+    const amount = money(item.amount, 'batch amount', adjustment)
+    const note = adjustment
+      ? string(item.reason ?? reference, 'reason', 220)
+      : string(item.check ?? reference, 'check number', item.check == null ? 220 : 80)
+    check(
+      note && !/[\x00-\x1f]/.test(note),
+      adjustment ? 'Enter a reason for each adjustment.' : 'Enter a check number for each invoice.',
+    )
+    const when = adjustment ? input.date : (item.checkDate ?? input.date)
+    date(when, 'check')
+    if (refund) check(balance < 0 && cents(amount) <= -balance, 'Refund exceeds the invoice credit.')
+    if (adjustment && item.ledgerCode)
+      check(
+        config?.codes.some(
+          (c) =>
+            c.kind === 'ledger' && c.active && c.category === 'Adjustments' && c.code === item.ledgerCode,
+        ),
+        'Choose an active adjustment type.',
+      )
+    const id = record(
+      store,
+      user,
+      'entry',
+      {
+        invoiceId: i.id,
+        kind: refund ? 'Adjustment' : kind,
+        amount,
+        date: when,
+        ledgerCode: adjustment ? item.ledgerCode : defaultCode,
+        reference: refund ? 'Refund check · ' + note : note,
+      },
+      {
+        config,
+        details: { batchId, ...(!adjustment && { returnCheck: note, returnCheckDate: when, refund }) },
+      },
+    )
     first ??= id
   }
   store.audit(
     user,
     'Posted sample ' + kind.toLowerCase() + ' batch',
-    rows.length + ' invoices · ' + reference,
-    { entity: 'entry', entityId: first },
+    rows.length + ' invoices' + (reference ? ' · ' + reference : ''),
+    { entity: 'entry', entityId: first, changes: { batchId: [null, batchId] } },
   )
   return first
 }

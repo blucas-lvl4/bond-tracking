@@ -14,6 +14,7 @@ const rights = new Map(
     invoice: 'billing.invoice',
     entry: 'billing.ledger',
     receipts: 'billing.ledger',
+    bulkarchive: 'billing.bulk',
     receiptupdate: 'billing.ledger',
     ledgerbatch: 'billing.ledger',
     reference: 'maintenance.edit',
@@ -256,7 +257,11 @@ export function profileHistory(store, access, bondId = '') {
   return history.filter((e) => {
     if (e.source === 'client') return false
     if (!e.bondId)
-      return access.allOffices && access.permissions.includes('billing.bulk') && e.action === 'Posted Bulk CR'
+      return (
+        access.allOffices &&
+        access.permissions.includes('billing.bulk') &&
+        (e.action === 'Posted Bulk CR' || e.entity === 'bulkArchive')
+      )
     if (!ids.has(e.bondId)) return false
     if (e.entity === 'document') return access.permissions.includes('files.read')
     if (
@@ -365,12 +370,24 @@ export function grantAction(store, user, action, input) {
       if (input.bulkCR !== undefined) requireGrant(a, 'billing.bulk')
       for (const row of items(input.entries)) invoice(row?.invoiceId)
       break
+    case 'bulkarchive':
+      requireGrant(a, 'audit.read')
+      inScope(a.allOffices)
+      break
     case 'ledgerbatch':
       requireGrant(a, input.kind === 'Adjustment' ? 'billing.adjust' : 'billing.return')
       for (const row of items(input.rows)) invoice(row?.invoiceId)
       break
     case 'receiptupdate':
-      requireGrant(a, input.field === 'date' ? 'billing.dates' : 'billing.checks')
+      requireGrant(
+        a,
+        new Map([
+          ['date', 'billing.dates'],
+          ['bank', 'billing.bankDates'],
+          ['reverse', 'billing.reverse'],
+          ['surety', 'billing.checks'],
+        ]).get(input.field),
+      )
       for (const row of items(input.rows)) invoice(store.read('entry', row?.id).invoiceId)
       break
   }

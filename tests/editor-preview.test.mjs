@@ -815,3 +815,96 @@ test('narrow write grants enforce reassignment, contact, date, cash and batch re
   }
   for (const field of ['date', 'surety']) await r.submit('receiptupdate', { field }, 403)
 })
+
+test('preview accounting enforces office, bank, reversal, archive and audit grants separately', async (t) => {
+  const { start, get, send, request } = fixture(t)
+  await start()
+  const { admin, bonds } = await get(staff)
+  const bond = bonds.find((b) => b.office === 'Los Angeles' && !b.flags.includes('No invoice'))
+  const outside = bonds.find((b) => b.office === 'San Diego' && !b.flags.includes('No invoice'))
+  const invoice = (b) =>
+    send('invoice', {
+      bondId: b.id,
+      amount: 150,
+      status: 'Posted',
+      batch: 'Daily',
+      issued: '2026-06-01',
+      due: '2026-06-15',
+    })
+  const a = await invoice(bond),
+    b = await invoice(outside)
+  const posted = (id) => ({
+    invoiceId: id,
+    kind: 'Receipt',
+    amount: 20,
+    paidBy: 'ACH',
+    reference: 'TEST-1',
+    date: '2026-06-02',
+    depositDate: '2026-06-02',
+    ledgerCode: '5',
+    expectedBalance: 15000,
+  })
+  const payload = (id) => ({ entries: [posted(id)], cashReceipt: { amount: 20, shortPay: true } })
+  const remote = await send('receipts', payload(b))
+  const profile = profileApi(request, 'zoe')
+  let version = admin.version
+  let role = {
+    id: '',
+    name: 'Cashier',
+    description: '',
+    active: true,
+    permissions: ['billing.read', 'billing.ledger', 'billing.dates', 'billing.bulk', 'audit.read'],
+  }
+  const update = () => send('adminrole', { version: version++, record: role })
+  role.id = await update()
+  const person = { ...admin.users.find((u) => u.id === 'zoe'), roleIds: [role.id] }
+  const assign = () => send('adminuser', { version: version++, record: person })
+  await assign()
+  await profile.submit('receipts', payload(b), 403)
+  const local = await profile.submit('receipts', payload(a))
+  const row = async () => (await profile.read()).entries.find((e) => e.id === local)
+  assert.equal((await row()).postedProfileId, 'zoe')
+  const correct = (field, id, revision = '') => ({
+    field,
+    reason: 'Sample receipt',
+    date: '2026-06-05',
+    rows: [{ id, revision }],
+  })
+  await profile.submit('receiptupdate', correct('bank', local), 403)
+  await profile.submit('receiptupdate', correct('reverse', local), 403)
+  role.permissions.push('billing.bankDates')
+  await update()
+  await profile.submit('receiptupdate', correct('bank', remote), 403)
+  await profile.submit('receiptupdate', correct('bank', local))
+  const current = await row()
+  assert.equal(current.originalDepositDate, '2026-06-02')
+  const reverse = correct('reverse', local, current.revision)
+  await profile.submit('receiptupdate', reverse, 403)
+  role.permissions.push('billing.reverse')
+  await update()
+  await profile.submit('receiptupdate', correct('reverse', remote), 403)
+  await profile.submit('receiptupdate', reverse)
+  assert.ok((await row()).reversedBy)
+  const invoiceNumber = (await profile.read()).invoices.find((i) => i.id === a).number
+  await profile.submit('receipts', {
+    entries: [{ ...posted(a), invoiceNumber, reference: 'File test' }],
+    bulkCR: { settlement: '2026-06-02', fileName: 'sample.csv', rejected: [] },
+  })
+  const history = () => profile.read('/api/audit')
+  const uploaded = (await get(staff, '/api/audit')).find((e) => e.action === 'Posted Bulk CR')
+  assert.equal(uploaded.changes.fileName[1], 'sample.csv')
+  assert.ok(!(await history()).some((e) => e.id === uploaded.id))
+  const archive = { ids: [String(uploaded.id)], archived: true }
+  await profile.submit('bulkarchive', archive, 403)
+  await send('bulkarchive', archive, 403, viewer)
+  person.allOffices = true
+  await assign()
+  await profile.submit('bulkarchive', archive)
+  assert.ok((await history()).some((e) => e.entity === 'bulkArchive' && e.entityId === String(uploaded.id)))
+  role.permissions = role.permissions.filter((id) => id !== 'audit.read')
+  await update()
+  await profile.submit('bulkarchive', { ...archive, archived: false }, 403)
+  await start()
+  assert.ok((await row()).reversedBy)
+  assert.ok(!(await get(viewer)).entries.some((e) => e.reversalOf))
+})

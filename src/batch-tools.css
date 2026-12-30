@@ -1,61 +1,194 @@
-.bt-batch .batch-tip {
-  padding: 0 18px 15px;
-  margin: 0;
+.bt-batch .batch-tabs {
+  gap: 7px;
 }
-.bt-batch .fin-toolbar {
+.bt-batch .batch-tabs .btn:not(.primary) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--secondary);
+}
+.bt-batch .batch-tabs .btn:not(.primary):hover {
+  background: var(--soft);
+  color: var(--text);
+}
+.bt-batch .batch-tip {
+  padding: 0 18px 14px;
+  margin: 0;
+  font-size: 13px;
+}
+.bt-batch .batch-warning {
+  color: var(--amber);
+}
+.bt-batch .batch-filters {
+  display: flex;
+  flex-wrap: wrap;
   align-items: end;
+  padding: 14px 18px;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+}
+.bt-batch .batch-filters .field {
+  flex: 1 1 135px;
+  min-width: 0;
+}
+.bt-batch .batch-filters .field:first-child {
+  flex: 2 1 220px;
+}
+.bt-batch .batch-filters :is(.fin-search, input, select),
+.bt-batch .batch-config .field input {
+  width: 100%;
+  min-width: 0;
+}
+.bt-batch .batch-filters :is(.batch-inline, .text-link) {
+  min-height: 39px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding-inline: 4px;
+  font-size: 12px;
 }
 .bt-batch .batch-config {
-  margin-top: 16px;
-  padding: 0;
+  align-items: end;
+  border-top: 1px solid var(--line);
 }
-.bt-batch .batch-tabs {
-  align-items: center;
+.bt-batch .batch-config .field {
+  min-width: 0;
 }
 .bt-batch .batch-fill {
-  min-width: 160px;
-  flex: 1;
+  flex: 1 1 200px;
+}
+.bt-batch .btn.primary.batch-reverse {
+  background: #b72d3c;
 }
 .bt-batch .batch-summary {
   background: var(--soft);
   align-items: center;
   border-block: 1px solid var(--line);
+  padding-block: 10px;
 }
-.bt-batch .batch-summary small {
-  margin-left: auto;
-}
-.bt-batch .batch-summary span {
+.bt-batch .batch-summary span[role='status'] {
   color: var(--green);
 }
-.bt-batch input.batch-amount {
-  width: 118px;
+.bt-batch .batch-sort,
+.bt-batch .batch-sort label,
+.bt-batch .batch-date {
+  display: flex;
+  align-items: center;
+  gap: 7px;
 }
-.bt-batch input[type='checkbox'] {
-  vertical-align: middle;
-  accent-color: var(--blue);
+.bt-batch .batch-sort {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
 }
-.bt-batch .field input {
-  max-width: 100%;
+.bt-batch .batch-sort select {
+  min-width: auto;
+  font-size: 12px;
+  background-color: var(--panel);
+  color: var(--text);
+  min-height: 30px;
+  padding-block: 5px;
 }
-.bt-batch td small {
-  margin-top: 3px;
+.bt-batch .batch-sort .icon-btn {
+  width: auto;
+  gap: 3px;
+  padding-inline: 6px;
 }
 .bt-batch .table-scroll {
-  max-height: min(53vh, 700px);
+  max-height: min(54vh, 700px);
   overflow: auto;
+  scroll-padding-top: 44px;
+}
+.bt-batch .table-scroll :is(td, th) {
+  padding: 10px 12px;
 }
 .bt-batch .table-scroll th {
   position: sticky;
   top: 0;
   background: var(--panel);
   z-index: 1;
+  box-shadow: inset 0 -1px var(--line);
 }
-@media (max-width: 650px) {
-  .bt-batch .fin-toolbar .field,
-  .bt-batch .fin-search,
-  .bt-batch .batch-config .btn {
-    width: 100%;
-    flex: auto;
-    min-width: 0;
+.bt-batch .table-scroll tr {
+  cursor: auto;
+}
+.bt-batch .table-scroll tr[data-selected='true'] {
+  background: color-mix(in srgb, var(--tint) 58%, transparent);
+}
+.bt-batch input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  cursor: pointer;
+  vertical-align: middle;
+}
+.bt-batch th:has(input[type='checkbox']),
+.bt-batch td:has(input[type='checkbox']) {
+  padding-inline: 18px 4px;
+  width: 28px;
+}
+.bt-batch td :is(input:not([type='checkbox']), select) {
+  min-height: 32px;
+  font-size: 12.5px;
+  padding: 6px 8px;
+}
+.bt-batch td input.batch-amount {
+  width: 105px;
+  text-align: right;
+}
+.bt-batch td input.batch-check {
+  width: 123px;
+}
+.bt-batch td.batch-reason {
+  min-width: 215px;
+  width: 30%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.bt-batch td.batch-reason :is(select, input) {
+  display: block;
+  width: 100%;
+}
+.bt-batch td.batch-reason select {
+  margin-bottom: 6px;
+  padding-right: 26px;
+}
+.bt-batch td small {
+  margin-top: 3px;
+}
+.bt-batch .batch-date .icon-btn {
+  width: 26px;
+  height: 26px;
+}
+@container finance (max-width: 720px) {
+  .bt-batch .batch-filters,
+  .bt-batch .fin-toolbar {
+    padding-inline: 12px;
+  }
+  .bt-batch .batch-filters .field {
+    flex: 1 1 calc(50% - 6px);
+  }
+  .bt-batch .batch-filters .field:first-child {
+    flex: 1 1 100%;
+  }
+  .bt-batch .batch-config :is(.field, .btn) {
+    flex: 1 1 calc(50% - 6px);
+  }
+  .bt-batch .batch-config .batch-fill {
+    flex-basis: 100%;
+  }
+  .bt-batch .batch-sort {
+    margin-left: 0;
+  }
+  .bt-batch .batch-summary strong {
+    flex-basis: 100%;
+  }
+  .bt-batch .batch-tabs .btn.small {
+    flex: 1 1 auto;
+  }
+  .bt-batch .batch-tip {
+    padding-inline: 12px;
+  }
+  .bt-batch .table-scroll :is(td, th) {
+    padding-inline: 8px;
   }
 }
