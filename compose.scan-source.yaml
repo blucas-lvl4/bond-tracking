@@ -1,0 +1,10 @@
+# One-off staging scan jobs only. The standard staging app has no source mount.
+services:
+  app:
+    volumes:
+      - type: bind
+        source: ${BOND_SCAN_ROOT:?Select an existing authorized scan root}
+        target: /source
+        read_only: true
+        bind:
+          create_host_path: false

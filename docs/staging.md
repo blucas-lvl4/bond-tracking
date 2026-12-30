@@ -53,3 +53,32 @@ docker compose -f compose.staging.yaml exec app node server/verify.mjs BATCH_ID
 Successful application closes intake and consumes the accepted receipts. To close intake manually run `docker compose -f compose.staging.yaml exec app node server/intake.mjs close`. Pending receipts expire after one hour. Staging clears expired payloads on startup and every minute. Batch verification reports aggregate counts, linkage, audit coverage and database integrity without printing names, file paths or note text.
 
 The loopback relay listens on port 4291 and has no mounted data or keys. The database service uses an internal Docker network. If the relay subnet conflicts with a local network, set `BOND_STAGE_SUBNET` to an available private subnet before startup. Keep the pilot on a trusted single-user computer. Use separately controlled backups and individual authenticated accounts for a production deployment.
+
+## Validate and copy referenced scans
+
+Use this workflow for an active QA batch with Dropbox paths preserved in its source records. The scan job reads only the exact referenced paths under a preexisting local directory. It cannot sign in to Dropbox, request a share link or change the original bond tracker. The additional Compose file mounts the source read-only for a single job. Keep the normal staging service on its original configuration.
+
+1. Set `BATCH_ID` to the imported batch ID and `BOND_SCAN_ROOT` to the absolute path of the authorized source root containing the document folders. For example, the reference `/Scans/EX-001.pdf` resolves to `$BOND_SCAN_ROOT/Scans/EX-001.pdf`. Preserve the folder hierarchy and spelling. An offline export avoids sync-client downloads.
+2. Build the job image and validate the link assignments. Without a source mount, `linked` counts consistent references and `verified` counts previously stored files that pass encrypted readback. A linked reference alone says nothing about file availability.
+
+```sh
+docker compose -f compose.staging.yaml build app
+docker compose -f compose.staging.yaml run --rm --no-deps -T app node server/pilot-scans.mjs "$BATCH_ID"
+```
+
+3. Export the root variable and run the source check without `--apply`. Use the additional configuration only with `run`. A missing source directory fails without creating it.
+
+```sh
+export BOND_SCAN_ROOT
+docker compose -f compose.staging.yaml -f compose.scan-source.yaml run --rm --no-deps -T app node server/pilot-scans.mjs "$BATCH_ID" --root /source
+```
+
+4. Compare `sourceChecked`, `ready`, `verified` and `references`. Review missing, invalid or conflicting items. Apply can attach the unambiguous portion of a batch even when other files are unavailable. Use one job at a time and keep staging edits paused during the copy.
+
+```sh
+docker compose -f compose.staging.yaml -f compose.scan-source.yaml run --rm --no-deps -T app node server/pilot-scans.mjs "$BATCH_ID" --root /source --apply
+```
+
+The importer requires a unique source ID, bond number, path and filename. The filename stem must match the bond number and any supplied source case must agree. It rejects links, files over 32 MiB, unsafe paths, conflicting attachments and repeated contents across records. It checks the PDF header and end marker. Those checks do not establish the contents of the scan or provide malware screening.
+
+Each copied scan goes through the usual encrypted attachment vault. The job reopens it, verifies authenticated decryption and compares the bytes to the source. The staging audit links the path, document and bond. A successful full run has `verified` equal to `references` and `pending` equal to zero. Repeating a job verifies existing matches. Source changes never overwrite a document. Attaching documents blocks automatic rollback of the parent batch.
