@@ -312,20 +312,55 @@ function lifecycle(store, user, action, input) {
   return bond.id
 }
 
-// Object storage may involve a remote endpoint. Never hold a SQLite write
-// transaction across network I/O. Commit metadata and its audit event together.
-async function upload(store, user, input) {
+export const browserScanLimit = 128 * 1024 * 1024
+
+// A signature and ending check only. Never open or render the scan.
+export function isScanPdf(bytes) {
+  return (
+    Buffer.isBuffer(bytes) &&
+    bytes.length <= browserScanLimit &&
+    /^%PDF-(?:1\.[0-7]|2\.0)\s/.test(bytes.subarray(0, 10).toString('latin1')) &&
+    /%%EOF\s*$/.test(bytes.subarray(-1024).toString('latin1'))
+  )
+}
+
+function requireWriter(user) {
+  check(['Administrator', 'Staff'].includes(user.role), 'This account has read-only access.', 403)
+}
+
+function documentTarget(store, input) {
   check(!input.id, 'Upload a new document instead of changing an existing file.', 409)
   const bondId = string(input.bondId, 'bond ID', 128)
   store.read('bond', bondId)
   const name = string(input.name, 'file name', 240)
   check(name && !/[\\/\x00-\x1f]/.test(name) && !['.', '..'].includes(name), 'Invalid file name.')
+  return { bondId, name }
+}
+
+async function upload(store, user, input) {
+  const target = documentTarget(store, input)
   check(typeof input.base64 === 'string', 'Missing file contents.')
   const content = Buffer.from(input.base64, 'base64')
   check(
     content.length && content.length <= 32 * 1024 * 1024 && content.toString('base64') === input.base64,
     'Provide a non-empty file up to 32 MiB.',
   )
+  return saveDocument(store, user, target, content)
+}
+
+// In-process entry point for the reconciled offline pilot only. There is no
+// corresponding action or payload option in the HTTP dispatcher.
+export async function uploadBrowserScan(store, user, input, content) {
+  requireWriter(user)
+  check(store.staging && !store.demo && user.id === 'system:pilot-scans', 'Staging pilot only.', 403)
+  const target = documentTarget(store, input)
+  check(/\.pdf$/i.test(target.name) && isScanPdf(content), 'Provide a PDF up to 128 MiB.')
+  return saveDocument(store, user, target, content)
+}
+
+// Object storage may involve a remote endpoint. Never hold a SQLite write
+// transaction across network I/O. Commit metadata and its audit event together.
+async function saveDocument(store, user, { bondId, name }, content) {
   const sha256 = createHash('sha256').update(content).digest('hex')
   const file = {
     id: randomUUID(),
@@ -365,7 +400,7 @@ export function perform(store, user, action, input) {
     'Invalid request.',
   )
   if (action === 'document') {
-    check(['Administrator', 'Staff'].includes(user.role), 'This account has read-only access.', 403)
+    requireWriter(user)
     return upload(store, user, input)
   }
   return store.transaction(() => {
@@ -378,7 +413,7 @@ export function perform(store, user, action, input) {
       })
       return ''
     }
-    check(['Administrator', 'Staff'].includes(user.role), 'This account has read-only access.', 403)
+    requireWriter(user)
     if (action === 'renew' || action === 'issue') return lifecycle(store, user, action, input)
     if (action === 'receipts') {
       check(

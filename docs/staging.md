@@ -83,6 +83,30 @@ The importer requires a unique source ID, bond number, path and filename. The fi
 
 Each copied scan goes through the usual encrypted attachment vault. The job reopens it, verifies authenticated decryption and compares the bytes to the source. The staging audit links the path, document and bond. A successful full run has `verified` equal to `references` and `pending` equal to zero. Repeating a job verifies existing matches. Source changes never overwrite a document. Attaching documents blocks automatic rollback of the parent batch.
 
+## Import PDFs saved in a signed-in browser
+
+Use an active QA batch with up to 85 references. Each needs a server-side **Confirmed QA scan reference** event for the exact batch, bond and path. Keep session credentials in the browser. Open one bond at a time, confirm its number and linked path, then save the original PDF directly into a dedicated, private encrypted folder. Never print to PDF or change the source record.
+
+The offline `--browser` job accepts PDFs up to 128 MiB each and processes one file at a time in memory. Web uploads, QA API transfers and regular Dropbox directory imports retain the 32 MiB limit. You can recheck stored scans of either size without the source folder.
+
+For each filename, take the first 24 lowercase hex characters of the SHA-256 digest of the UTF-8 string `JSON.stringify([batchId, bond.id, ref])` and append `.pdf`. Use the staging bond ID and the exact stored path. The name identifies the intended bond, so verify the viewer before each save.
+
+Set `BATCH_ID` to the pilot ID and `BOND_SCAN_ROOT` to the absolute folder path. Pause staging edits and preview with the folder mounted read-only.
+
+```sh
+export BOND_SCAN_ROOT
+docker compose -f compose.staging.yaml build app
+docker compose -f compose.staging.yaml -f compose.scan-source.yaml run --rm --no-deps -T app node server/pilot-scans.mjs "$BATCH_ID" --browser --root /source
+```
+
+Missing, extra, invalid, unreadable or conflicting files hold the whole batch during preflight. Keep the folder free of hidden files and unfinished downloads. Apply only when `sourceChecked` equals `references` and all error counts are zero.
+
+```sh
+docker compose -f compose.staging.yaml -f compose.scan-source.yaml run --rm --no-deps -T app node server/pilot-scans.mjs "$BATCH_ID" --browser --root /source --apply
+```
+
+Both runs record reads and issues in the staging **Audit log**. The importer decrypts each stored attachment and compares it byte for byte with the saved PDF. Confirm `verified` equals `references` and `pending` is zero before unmounting the folder.
+
 ## Retrieve scans through the QA API
 
 This optional command is for a reconciled QA pilot of up to 85 references. Every path must already have a server-side **Confirmed QA scan reference** event for the same batch and bond. Importing a spreadsheet alone does not establish that evidence. If reconciliation is incomplete, stop and review the source records.

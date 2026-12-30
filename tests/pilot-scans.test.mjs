@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
+  appendFileSync,
   mkdirSync,
   mkdtempSync,
   writeFileSync,
@@ -11,12 +12,14 @@ import {
   lstatSync,
   symlinkSync,
   linkSync,
+  truncateSync,
 } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { Store } from '../server/store.mjs'
 import { preview, apply, rollback } from '../server/imports.mjs'
 import { pilotScans } from '../server/pilot-scans.mjs'
+import { perform, uploadBrowserScan } from '../server/actions.mjs'
 
 for (const key of ['BOND_S3_REGION', 'BOND_S3_ENDPOINT', 'BOND_S3_BUCKET']) delete process.env[key]
 const user = { id: 'tester', name: 'Synthetic', role: 'Administrator' }
@@ -184,4 +187,205 @@ test('a changed PDF or failed decryption never causes a second upload', async (t
   assert.equal(report.uploaded, 0)
   assert.doesNotMatch(JSON.stringify(report), /sensitive/)
   assert.equal(store.data(user).documents.length, 1)
+})
+
+function browserFixture(t, count = 3, reconcile = true) {
+  const rows = Array.from({ length: count }, (_, i) => sample(i + 1))
+  rows[0].caseNumber = ''
+  const f = fixture(t, rows)
+  const { store, batchId } = f
+  const root = join(f.root, 'browser')
+  mkdirSync(root)
+  const bonds = store.data(user).bonds
+  const confirm = (bond, overrides = {}) =>
+    store.audit(
+      { id: 'system:pilot-scans', name: 'Synthetic matcher' },
+      'Confirmed QA scan reference',
+      bond.legacy.files[0],
+      {
+        entity: 'import',
+        entityId: batchId,
+        bondId: bond.id,
+        ...overrides,
+      },
+    )
+  const path = (bond) => {
+    const tuple = JSON.stringify([batchId, bond.id, bond.legacy.files[0]])
+    return join(root, createHash('sha256').update(tuple).digest('hex').slice(0, 24) + '.pdf')
+  }
+  for (const bond of bonds) {
+    if (reconcile) confirm(bond)
+    writeFileSync(path(bond), pdf(bond.number))
+  }
+  return {
+    ...f,
+    bonds,
+    confirm,
+    root,
+    path,
+    browser: (options) => f.run({ root, browser: true, ...options }),
+  }
+}
+
+test('browser scans require the entire batch to be reconciled before reading even one PDF', async (t) => {
+  const { store, run, root, browser, bonds, confirm } = browserFixture(t, 2, false)
+  await assert.rejects(run({ browser: true }), /--root/)
+  await assert.rejects(browser({ readPdf: async () => pdf(0) }), /--root/)
+  await assert.rejects(browser({ sample: true }), /sample/)
+  await assert.rejects(fixture(t, [sample()], 'manual').run({ root, browser: true }), /active QA/)
+  confirm(bonds[0])
+  confirm(bonds[1], { source: 'client' })
+  confirm(bonds[1], { entityId: 'other-batch' })
+  confirm(bonds[1], { bondId: bonds[0].id })
+  await assert.rejects(browser({ apply: true }), /Unconfirmed/)
+  confirm(bonds[1])
+  const update = store.db.prepare("UPDATE records SET body=? WHERE kind='bond' AND id=?")
+  const bond = bonds.find((b) => b.caseNumber)
+  for (const field of ['number', 'caseNumber']) {
+    update.run(JSON.stringify({ ...bond, [field]: bond[field].toLowerCase() }), bond.id)
+    await assert.rejects(browser({ apply: true }), /Unconfirmed/)
+  }
+  assert.equal(store.history().filter((e) => e.action.startsWith('Read QA scan')).length, 0)
+  assert.equal(store.data(user).documents.length, 0)
+})
+
+test('browser downloads use opaque filenames, preserve bond mappings and verify all 52 on replay', async (t) => {
+  const { store, browser, path, bonds } = browserFixture(t, 52)
+  const dry = await browser()
+  assert.equal(dry.ready, 52)
+  assert.equal(dry.sourceChecked, 52)
+  assert.equal(store.data(user).documents.length, 0)
+  const result = await browser({ apply: true })
+  assert.equal(result.uploaded, 52)
+  assert.equal(result.verified, 52)
+  assert.equal(result.pending, 0)
+  assert.doesNotMatch(JSON.stringify(result), /Scans|EX-|\.pdf|[a-f0-9]{24}/)
+  const docs = store.data(user).documents
+  assert.equal(docs.length, 52)
+  for (const bond of bonds) {
+    const doc = docs.find((d) => d.bondId === bond.id)
+    assert.equal(doc.name, bond.legacy.files[0].split('/').at(-1))
+    assert.deepEqual(await store.vault.get(doc), pdf(bond.number))
+    assert.deepEqual(readFileSync(path(bond)), pdf(bond.number))
+    const events = store.history(bond.id)
+    assert.equal(
+      events.filter(
+        (e) => e.action === 'Read QA scan from browser download' && e.target === bond.legacy.files[0],
+      ).length,
+      2,
+    )
+    assert.equal(events.filter((e) => e.action.includes('from API')).length, 0)
+  }
+  const replay = await browser({ apply: true })
+  assert.equal(replay.uploaded, 0)
+  assert.equal(replay.verified, 52)
+})
+
+test('browser imports hold the whole batch for missing, extra, malformed or conflicting downloads', async (t) => {
+  const { browser, root, store, path, bonds } = browserFixture(t)
+  const last = path(bonds.at(-1))
+  const held = async (field, amount, action) => {
+    const report = await browser({ apply: true })
+    assert.equal(report[field], amount)
+    assert.equal(report.uploaded, 0)
+    assert.equal(store.data(user).documents.length, 0)
+    assert.ok(store.history().some((e) => e.action === action))
+  }
+  const extra = join(root, 'unexpected.crdownload')
+  writeFileSync(extra, pdf(0))
+  await held('invalid', 1, 'Unexpected browser scan directory entries')
+  rmSync(extra)
+  writeFileSync(last, pdf(bonds[0].number))
+  await held('conflicts', 2, 'Held conflicting browser scan')
+  writeFileSync(last, Buffer.from('Not a PDF'))
+  await held('invalid', 1, 'Rejected browser scan')
+  rmSync(last)
+  await held('missing', 1, 'Browser scan missing')
+  symlinkSync(path(bonds[0]), last)
+  await held('invalid', 1, 'Rejected browser scan')
+  rmSync(last)
+  writeFileSync(last.replace(/\.pdf$/, '.PDF'), pdf(bonds.at(-1).number))
+  await held('missing', 1, 'Browser scan missing')
+})
+
+test('browser retries verify stored files before uploading any missing attachments', async (t) => {
+  const { browser, store, bonds, run, save, root } = browserFixture(t)
+  const last = bonds.at(-1)
+  save(last.number.slice(3), pdf(last.number))
+  const previous = await run({ root: join(root, '..'), apply: true })
+  assert.equal(previous.uploaded, 1)
+  store.vault.get = async () => {
+    throw new Error('unreadable')
+  }
+  const result = await browser({ apply: true })
+  assert.equal(result.failed, 1)
+  assert.equal(result.uploaded, 0)
+  assert.equal(store.data(user).documents.length, 1)
+  assert.ok(store.history(last.id).some((e) => e.action === 'Browser scan verification failed'))
+})
+
+test('only offline browser scans may exceed 32 MiB and large vault files verify without their sources', async (t) => {
+  const { browser, store, run, root, save, path, bonds } = browserFixture(t, 1)
+  const [bond] = bonds
+  const bytes = Buffer.alloc(32 * 1024 * 1024 + 1, 32)
+  bytes.write('%PDF-1.7\n% Synthetic large scan\n')
+  bytes.write('%%EOF\n', bytes.length - 6)
+  save(1, bytes)
+  const local = await run({ root: join(root, '..'), apply: true })
+  assert.equal(local.invalid, 1)
+  await assert.rejects(run({ readPdf: async () => bytes, apply: true }), /Invalid PDF/)
+  await assert.rejects(
+    perform(store, user, 'document', {
+      bondId: bond.id,
+      name: 'test.pdf',
+      base64: bytes.toString('base64'),
+      browser: true,
+    }),
+    /32 MiB/,
+  )
+  assert.equal(store.data(user).documents.length, 0)
+  writeFileSync(path(bond), bytes)
+  assert.equal((await browser()).ready, 1)
+  const applied = await browser({ apply: true })
+  assert.equal(applied.uploaded, 1)
+  assert.equal(applied.verified, 1)
+  const [doc] = store.data(user).documents
+  assert.equal(doc.size, bytes.length)
+  assert.equal(doc.sha256, createHash('sha256').update(bytes).digest('hex'))
+  assert.ok((await store.vault.get(doc)).equals(bytes))
+  rmSync(path(bond))
+  const checked = await run()
+  assert.equal(checked.verified, 1)
+  assert.equal(checked.pending, 0)
+})
+
+test('an oversized sparse browser PDF holds all new attachments', async (t) => {
+  const { browser, store, path, bonds } = browserFixture(t, 2)
+  const file = path(bonds.at(-1))
+  truncateSync(file, 128 * 1024 * 1024 - 6)
+  appendFileSync(file, '\n%%EOF\n')
+  assert.equal(lstatSync(file).size, 128 * 1024 * 1024 + 1)
+  const result = await browser({ apply: true })
+  assert.equal(result.invalid, 1)
+  assert.equal(result.uploaded, 0)
+  assert.equal(store.data(user).documents.length, 0)
+})
+
+test('the in-process scan writer enforces staging, permissions, target and PDF validation', async (t) => {
+  const { store, bonds } = browserFixture(t, 1)
+  const operator = { ...user, id: 'system:pilot-scans' }
+  const target = { bondId: bonds[0].id, name: 'scan.pdf' }
+  const write = (actor, input = target, content = pdf(1)) => uploadBrowserScan(store, actor, input, content)
+  await assert.rejects(write(user), /Staging pilot/)
+  await assert.rejects(write({ ...operator, role: 'Viewer' }), /read-only/)
+  store.staging = false
+  await assert.rejects(write(operator), /Staging pilot/)
+  store.staging = true
+  await assert.rejects(write(operator, { ...target, id: 'existing' }), /Upload a new document/)
+  await assert.rejects(write(operator, { ...target, name: '../scan.pdf' }), /Invalid file name/)
+  await assert.rejects(write(operator, { ...target, name: 'bad.txt' }), /PDF/)
+  await assert.rejects(write(operator, target, Buffer.from('invalid')), /PDF/)
+  await assert.rejects(write(operator, target, pdf(1).toString('base64')), /PDF/)
+  assert.throws(() => perform(store, user, 'uploadBrowserScan', target), /Unknown action/)
+  assert.equal(store.data(user).documents.length, 0)
 })

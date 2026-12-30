@@ -1,15 +1,17 @@
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { lstat, open, realpath } from 'node:fs/promises'
+import { lstat, open, readdir, realpath } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { perform } from './actions.mjs'
+import { browserScanLimit, isScanPdf, perform, uploadBrowserScan } from './actions.mjs'
 import { stagingStore } from './staging.mjs'
 import { check } from './store.mjs'
 
 const operator = { id: 'system:pilot-scans', name: 'Local pilot scan import', role: 'Staff' }
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex')
+const browserName = (batchId, { bond, ref }) =>
+  hash(JSON.stringify([batchId, bond.id, ref])).slice(0, 24) + '.pdf'
 const key = (value) =>
   String(value ?? '')
     .normalize('NFC')
@@ -43,18 +45,8 @@ function validReference({ bond, ref, name }, numbers) {
   )
 }
 
-// A basic signature and ending check only. Never open or render the PDF.
-function pdf(bytes) {
-  return (
-    Buffer.isBuffer(bytes) &&
-    bytes.length <= limit &&
-    /^%PDF-(?:1\.[0-7]|2\.0)\s/.test(bytes.subarray(0, 10).toString('latin1')) &&
-    /%%EOF\s*$/.test(bytes.subarray(-1024).toString('latin1'))
-  )
-}
-
 // Only resolve the exact path of a validated reference. No directory search or source writes.
-async function source(root, ref) {
+async function source(root, ref, maxSize = limit) {
   let path = root,
     info
   for (const part of ref.slice(1).split('/')) {
@@ -62,7 +54,7 @@ async function source(root, ref) {
     info = await lstat(path)
     if (info.isSymbolicLink()) return null
   }
-  if (!info.isFile() || info.nlink !== 1 || !info.size || info.size > limit) return null
+  if (!info.isFile() || info.nlink !== 1 || !info.size || info.size > maxSize) return null
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const same = (stat) =>
@@ -81,7 +73,7 @@ async function source(root, ref) {
       if (!bytesRead) return null
       offset += bytesRead
     }
-    return same(await file.stat()) && same(await lstat(path)) && pdf(bytes) ? bytes : null
+    return same(await file.stat()) && same(await lstat(path)) && isScanPdf(bytes) ? bytes : null
   } finally {
     await file.close()
   }
@@ -90,8 +82,9 @@ async function source(root, ref) {
 async function verify(store, plan, id, original) {
   const meta = store.read('document', id)
   check(meta.bondId === plan.bond.id && key(meta.name) === key(plan.name), 'Attachment mismatch.')
+  check(meta.size <= browserScanLimit, 'File exceeds scan limit.')
   const bytes = await store.vault.get(meta)
-  check(pdf(bytes) && (!original || bytes.equals(original)), 'File verification failed.')
+  check(isScanPdf(bytes) && (!original || bytes.equals(original)), 'File verification failed.')
   store.audit(operator, 'Verified pilot scan', plan.ref, {
     bondId: meta.bondId,
     entity: 'document',
@@ -99,8 +92,13 @@ async function verify(store, plan, id, original) {
   })
 }
 
-export async function pilotScans(store, batchId, { root, apply = false, readPdf, sample: one = false } = {}) {
+export async function pilotScans(
+  store,
+  batchId,
+  { root, apply = false, readPdf, sample: one = false, browser = false } = {},
+) {
   check(store.staging && !store.demo, 'Staging only.')
+  check(!browser || (typeof root === 'string' && root && !readPdf), 'Browser mode requires --root only.')
   check(readPdf === undefined || (typeof readPdf === 'function' && root === undefined), 'Use one source.')
   check(!one || (readPdf && !apply), 'A sample is read-only.')
   check(typeof batchId === 'string' && batchId && (!apply || root || readPdf), 'Use --root for an import.')
@@ -132,18 +130,15 @@ export async function pilotScans(store, batchId, { root, apply = false, readPdf,
     failed: 0,
   }
   const run = { entity: 'import', entityId: batchId }
-  store.audit(operator, apply ? 'Started pilot scan import' : 'Checked pilot scan links', 'QA scans', run)
-  let base
-  if (root !== undefined) {
-    try {
-      if (root && (await lstat(resolve(root))).isDirectory()) base = await realpath(resolve(root))
-    } catch {}
-    check(base, 'Choose a readable source directory.')
+  const target = browser ? 'QA browser downloads' : 'QA scans'
+  const auditLink = (link, action) => {
+    if (readPdf || browser) store.audit(operator, action, link.ref, { ...run, bondId: link.bond.id })
   }
+  store.audit(operator, apply ? 'Started pilot scan import' : 'Checked pilot scan links', target, run)
 
-  // Never disclose a reference on the pipe without a prior server-side reconciliation.
+  // Reconcile the entire batch before requesting any API data or opening any browser downloads.
   const confirmed =
-    readPdf &&
+    (readPdf || browser) &&
     store.db.prepare(`SELECT 1 FROM audit WHERE source='server'
     AND actorId='system:pilot-scans' AND action='Confirmed QA scan reference'
     AND entity='import' AND entityId=? AND bondId=? AND target=?`)
@@ -151,6 +146,7 @@ export async function pilotScans(store, batchId, { root, apply = false, readPdf,
   for (const link of links) {
     const { bond, ref, name } = link
     if (!validReference(link, numbers)) {
+      if (browser) auditLink(link, 'Invalid browser scan reference')
       stats.invalid++
       continue
     }
@@ -163,20 +159,21 @@ export async function pilotScans(store, batchId, { root, apply = false, readPdf,
       matches.some((d) => d.bondId !== bond.id) ||
       matches.length > 1
     ) {
+      if (browser) auditLink(link, 'Conflicting browser scan reference')
       stats.conflicts++
       continue
     }
-    if (readPdf) {
-      check(
+    if (confirmed) {
+      const reconciled =
         bond.number === bond.legacy.number &&
-          (!bond.legacy.caseNumber || bond.caseNumber === bond.legacy.caseNumber) &&
-          confirmed.get(batchId, bond.id, ref),
-        'Unconfirmed scan reference.',
-      )
+        (!bond.legacy.caseNumber || bond.caseNumber === bond.legacy.caseNumber) &&
+        confirmed.get(batchId, bond.id, ref)
+      if (!reconciled && browser) auditLink(link, 'Unconfirmed browser scan reference')
+      check(reconciled, 'Unconfirmed scan reference.')
     }
     eligible.push({ ...link, existing: matches[0] })
   }
-  if (readPdf)
+  if (confirmed)
     check(
       eligible.length > 0 && eligible.length <= 85 && eligible.length === links.length,
       'Check the QA references.',
@@ -186,13 +183,34 @@ export async function pilotScans(store, batchId, { root, apply = false, readPdf,
     stats.references = 1
   }
   stats.linked = eligible.length
-  const read = async ({ bond, ref }) => {
-    if (!readPdf) return base ? source(base, ref) : null
+  let base, entries
+  if (root !== undefined) {
+    try {
+      if (root && (await lstat(resolve(root))).isDirectory()) base = await realpath(resolve(root))
+    } catch {}
+    check(base, 'Choose a readable source directory.')
+  }
+  if (browser) {
+    const expected = new Set(eligible.map((link) => browserName(batchId, link)))
+    check(expected.size === eligible.length, 'Browser scan name collision.')
+    entries = new Set(await readdir(base))
+    for (const name of entries) if (!expected.has(name)) stats.invalid++
+    if (stats.invalid) store.audit(operator, 'Unexpected browser scan directory entries', target, run)
+  }
+  const read = async (link) => {
+    const { bond, ref } = link
+    if (!readPdf && !browser) return base ? source(base, ref) : null
     const current = store.read('bond', bond.id)
     check(current.updatedAt === bond.updatedAt && current.legacy?.batchId === batchId, 'Bond changed.')
+    if (browser) {
+      const name = browserName(batchId, link)
+      // Require exact spelling, even on case-insensitive filesystems.
+      if (!entries.has(name)) throw Object.assign(new Error('Missing browser scan.'), { code: 'ENOENT' })
+      return source(base, '/' + name, browserScanLimit)
+    }
     const bytes = await readPdf({ number: bond.number, ref })
     if (bytes === null) return null
-    check(pdf(bytes), 'Invalid PDF.')
+    check(isScanPdf(bytes) && bytes.length <= limit, 'Invalid PDF.')
     return bytes
   }
 
@@ -202,20 +220,18 @@ export async function pilotScans(store, batchId, { root, apply = false, readPdf,
     const { existing } = link
     let bytes
     if (base || readPdf) {
-      const auditRead = (action) => {
-        if (readPdf) store.audit(operator, action, link.ref, { ...run, bondId: link.bond.id })
-      }
       try {
         bytes = await read(link)
         if (!bytes) {
-          auditRead('Rejected QA scan response')
+          auditLink(link, browser ? 'Rejected browser scan' : 'Rejected QA scan response')
           stats.invalid++
           continue
         }
-        auditRead('Read QA scan from API')
+        auditLink(link, browser ? 'Read QA scan from browser download' : 'Read QA scan from API')
         stats.sourceChecked++
       } catch (error) {
-        auditRead(error.code === 'ENOENT' ? 'QA scan missing' : 'QA scan read failed')
+        const label = browser ? 'Browser scan' : 'QA scan'
+        auditLink(link, label + (error.code === 'ENOENT' ? ' missing' : ' read failed'))
         if (error.code === 'ENOENT') stats.missing++
         else if (readPdf) throw error
         else stats.failed++
@@ -227,20 +243,36 @@ export async function pilotScans(store, batchId, { root, apply = false, readPdf,
     plans.push({ ...link, digest })
   }
   const digests = counts(plans.map((p) => p.digest))
-  for (const plan of plans) {
-    const { bond, name, ref, existing, digest } = plan
+  const accepted = plans.filter((plan) => {
+    const { existing, digest } = plan
     if (
       digests.get(digest) !== 1 ||
       (existing && existing.sha256 !== digest) ||
       documents.some((d) => d.sha256 === digest && d.id !== existing?.id)
     ) {
       stats.conflicts++
-      if (readPdf) store.audit(operator, 'Held conflicting QA scan', ref, { ...run, bondId: bond.id })
-      continue
+      auditLink(plan, browser ? 'Held conflicting browser scan' : 'Held conflicting QA scan')
+      return false
     }
+    return true
+  })
+  // Browser imports require a complete, unambiguous set. Verify any previously stored
+  // copies before allowing the first new attachment, even if the retry order differs.
+  if (browser) accepted.sort((a, b) => Number(!a.existing) - Number(!b.existing))
+  for (const plan of accepted) {
+    const { bond, name, ref, existing, digest } = plan
     if (!existing) {
       stats.ready++
       if (!apply) continue
+      if (
+        browser &&
+        (stats.invalid ||
+          stats.missing ||
+          stats.failed ||
+          stats.conflicts ||
+          accepted.length !== links.length)
+      )
+        continue
     }
     try {
       const bytes = await read(plan)
@@ -249,23 +281,23 @@ export async function pilotScans(store, batchId, { root, apply = false, readPdf,
       check(current.updatedAt === bond.updatedAt && current.legacy?.batchId === batchId, 'Bond changed.')
       let id = existing?.id
       if (!id) {
-        id = await perform(store, operator, 'document', {
-          bondId: bond.id,
-          name,
-          base64: bytes.toString('base64'),
-        })
+        const target = { bondId: bond.id, name }
+        id = browser
+          ? await uploadBrowserScan(store, operator, target, bytes)
+          : await perform(store, operator, 'document', { ...target, base64: bytes.toString('base64') })
         stats.uploaded++
       }
       await verify(store, plan, id, bytes)
       stats.verified++
     } catch {
       stats.failed++
-      store.audit(operator, 'Pilot scan verification failed', ref, { bondId: bond.id })
+      if (browser) auditLink(plan, 'Browser scan verification failed')
+      else store.audit(operator, 'Pilot scan verification failed', ref, { bondId: bond.id })
       if (apply) break
     }
   }
   stats.pending = stats.references - stats.verified
-  store.audit(operator, apply ? 'Finished pilot scan import' : 'Finished pilot scan check', 'QA scans', {
+  store.audit(operator, apply ? 'Finished pilot scan import' : 'Finished pilot scan check', target, {
     ...run,
     changes: Object.fromEntries(Object.entries(stats).map(([k, v]) => [k, [null, v]])),
   })
@@ -278,7 +310,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const { positionals, values } = parseArgs({
       allowPositionals: true,
-      options: { root: { type: 'string' }, apply: { type: 'boolean' } },
+      options: { root: { type: 'string' }, apply: { type: 'boolean' }, browser: { type: 'boolean' } },
     })
     check(process.env.BOND_STAGING === '1' && positionals.length === 1, 'Staging batch required.')
     store = stagingStore(process.env.DATA_DIR)
