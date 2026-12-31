@@ -1,3 +1,4 @@
+import { matchesContact } from './partyDirectory'
 import { canEditParty } from './common'
 import { bondStatuses } from './codeTables'
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
@@ -6,7 +7,6 @@ import {
   Archive,
   ArrowRight,
   ArrowUpRight,
-  Building2,
   CalendarDays,
   Check,
   CheckCircle2,
@@ -21,33 +21,22 @@ import {
   FileText,
   History,
   Mail,
-  MapPin,
   NotebookPen,
   Paperclip,
   Pencil,
-  Phone,
   Pin,
   Plus,
   Printer,
   RefreshCw,
-  Search,
   ShieldCheck,
   Upload,
-  UserPlus,
   Users,
   X,
 } from 'lucide-react'
-import {
-  classes,
-  roles,
-  type Audit,
-  type Bond,
-  type Context,
-  type Legacy,
-  type Note,
-  type Party,
-} from './types'
-import { CollectionFields, ContactFields } from './RecordFields'
+import { classes, type Audit, type Bond, type Context, type Legacy, type Note, type Party } from './types'
+import { Choices, Layer, Close, Section, Details, Empty, discard, useUnsaved } from './RecordUi'
+import { PartyEditor, PartyCard, PartyContact, emptyParty } from './PartyContact'
+import { CollectionFields } from './RecordFields'
 import type { DirectoryResults } from './Directory'
 import { accessHeaders, accountStatusFor, can, hasValue, mailTargets, officeNames } from './common'
 import { PrintPackage } from './PrintPackage'
@@ -106,15 +95,6 @@ function addYears(s: string, years: number) {
   if (month !== d.getUTCMonth()) d.setUTCDate(0)
   return d.toISOString().slice(0, 10)
 }
-const emptyParty = (role = 'Principal'): Party => ({
-  name: '',
-  id: '',
-  role,
-  company: '',
-  phone: '',
-  email: '',
-  address: '',
-})
 function newBondOffice(ctx: Context, preferred = ctx.office) {
   const active = officeNames(ctx.data, true)
   const home = ctx.data.access?.homeOffice
@@ -163,671 +143,6 @@ const initials = (name: string) =>
     .join('')
     .toUpperCase()
 const byName = (a: Party, b: Party) => a.name.localeCompare(b.name)
-const discard = () => window.confirm('Discard your unsaved changes?')
-function useUnsaved(dirty: boolean) {
-  useEffect(() => {
-    if (!dirty) return
-    const warn = (e: BeforeUnloadEvent) => {
-      e.preventDefault()
-      e.returnValue = true
-    }
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [dirty])
-}
-
-function Layer({
-  label,
-  children,
-  close,
-  drawer = false,
-}: {
-  label: string
-  children: ReactNode
-  close: () => void
-  drawer?: boolean
-}) {
-  const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const focus = document.activeElement
-    const old = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    ref.current?.focus()
-    return () => {
-      document.body.style.overflow = old
-      if (focus instanceof HTMLElement) focus.focus({ preventScroll: true })
-    }
-  }, [])
-  return createPortal(
-    <div
-      className={'bs-cover ' + (drawer ? 'bs-rail' : '')}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) close()
-      }}
-      onKeyDown={(e) => {
-        e.stopPropagation()
-        if (e.key === 'Escape') {
-          e.preventDefault()
-          close()
-        }
-        if (e.key !== 'Tab') return
-        const elements = [
-          ...(ref.current?.querySelectorAll<HTMLElement>(
-            'button:enabled,input:enabled,textarea:enabled,select:enabled,summary,a[href]',
-          ) || []),
-        ].filter((el) => el.getClientRects().length)
-        const first = elements[0],
-          last = elements[elements.length - 1]
-        if (e.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) {
-          e.preventDefault()
-          last?.focus()
-        }
-        if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault()
-          first?.focus()
-        }
-      }}
-    >
-      <div
-        ref={ref}
-        className={'bs-window ' + (drawer ? 'bs-drawer' : 'bs-popup')}
-        role="dialog"
-        aria-modal="true"
-        aria-label={label}
-        tabIndex={-1}
-      >
-        {children}
-      </div>
-    </div>,
-    document.body,
-  )
-}
-function Close({ onClick }: { onClick: () => void }) {
-  return (
-    <button type="button" className="icon-btn" title="Close" aria-label="Close" onClick={onClick}>
-      <X size={19} />
-    </button>
-  )
-}
-function Section({
-  title,
-  icon,
-  children,
-  action,
-}: {
-  title: string
-  icon?: ReactNode
-  children: ReactNode
-  action?: ReactNode
-}) {
-  return (
-    <section className="bs-section">
-      <div className="bs-strip">
-        <h3>
-          {icon}
-          {title}
-        </h3>
-        {action}
-      </div>
-      {children}
-    </section>
-  )
-}
-function Details({ rows }: { rows: [string, ReactNode][] }) {
-  return (
-    <dl className="bs-defs">
-      {rows.map(([label, value]) => (
-        <div key={label}>
-          <dt>{label}</dt>
-          <dd>{value || '—'}</dd>
-        </div>
-      ))}
-    </dl>
-  )
-}
-function Empty({ children }: { children: ReactNode }) {
-  return <div className="bs-empty">{children}</div>
-}
-function Choices({ values, current }: { values: string[]; current?: string }) {
-  const list = current && !values.includes(current) ? [current, ...values] : values
-  return (
-    <>
-      {list.map((v) => (
-        <option key={v} value={v}>
-          {v}
-        </option>
-      ))}
-    </>
-  )
-}
-function PartyCard({ party }: { party: Party }) {
-  return (
-    <div className="bs-card">
-      <div className="bs-monogram" aria-hidden="true">
-        {initials(party.name)}
-      </div>
-      <div>
-        <h3>{party.name}</h3>
-        <div className="muted">
-          {[party.role, party.title, party.company, party.branch, party.inactive ? 'Inactive' : '']
-            .filter(Boolean)
-            .join(' · ')}
-        </div>
-      </div>
-    </div>
-  )
-}
-function PartyContact({ party, demo, bondId }: { party: Party; demo: boolean; bondId?: string }) {
-  return (
-    <div className="bs-contact">
-      {party.phone && (
-        <span>
-          <Phone />
-          {party.phone}
-          {demo && (
-            <button
-              type="button"
-              className="bs-link"
-              onClick={() =>
-                window.dispatchEvent(
-                  new CustomEvent('sample-dial', { detail: { partyId: party.id, bondId } }),
-                )
-              }
-            >
-              Simulate call
-            </button>
-          )}
-        </span>
-      )}
-      {party.email && (
-        <span>
-          <Mail />
-          {party.email}
-        </span>
-      )}
-      {party.fax && <span>Fax · {party.fax}</span>}
-      {(party.address || party.city || party.state || party.zip) && (
-        <span>
-          <MapPin />
-          {[party.address, party.city, party.state, party.zip].filter(Boolean).join(', ')}
-        </span>
-      )}
-    </div>
-  )
-}
-function PartyEditor({
-  ctx,
-  initial,
-  lockRole,
-  onSaved,
-  close,
-}: {
-  ctx: Context
-  initial: Party
-  lockRole: boolean
-  onSaved: (id: string) => void
-  close: () => void
-}) {
-  const [party, setParty] = useState(initial)
-  const firmList = useId()
-  const [busy, setBusy] = useState(false)
-  const dirty = JSON.stringify(party) !== JSON.stringify(initial)
-  useUnsaved(dirty)
-  const cancel = () => {
-    if (!busy && (!dirty || discard())) close()
-  }
-  const title = initial.id ? 'Edit party' : 'Add party'
-  async function save(e: FormEvent) {
-    e.preventDefault()
-    if (busy) return
-    setBusy(true)
-    try {
-      const id = await ctx.save('party', party, initial.id ? 'Party updated' : 'Party added')
-      if (id) onSaved(id)
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <Layer label={title} close={cancel}>
-      <form onSubmit={save} className="bs-form">
-        <div className="bs-top">
-          <h2>{title}</h2>
-          <Close onClick={cancel} />
-        </div>
-        <div className="bs-pad">
-          <div className="bs-grid">
-            <label className="field bs-wide">
-              Name *
-              <input
-                value={party.name}
-                required
-                maxLength={160}
-                onChange={(e) => setParty({ ...party, name: e.target.value })}
-                placeholder="Person or business name"
-              />
-            </label>
-            <label className="field">
-              Role *
-              <select
-                value={party.role}
-                disabled={lockRole}
-                onChange={(e) =>
-                  setParty({
-                    ...party,
-                    role: e.target.value,
-                    firmId: '',
-                    inactive: false,
-                    title: '',
-                    branch: '',
-                  })
-                }
-              >
-                <Choices values={roles.filter((r) => canEditParty(ctx.data, r))} />
-              </select>
-            </label>
-            <label className="field">
-              Company or law firm
-              <input
-                list={firmList}
-                disabled={!!party.firmId}
-                value={party.company}
-                maxLength={160}
-                onChange={(e) => setParty({ ...party, company: e.target.value })}
-              />
-              <datalist id={firmList}>
-                {ctx.data.parties
-                  .filter((p) => p.role === 'Law firm' && p.id !== party.id)
-                  .map((p) => (
-                    <option key={p.id} value={p.name} />
-                  ))}
-              </datalist>
-            </label>
-            <label className="field">
-              Phone
-              <input
-                value={party.phone}
-                type="tel"
-                maxLength={40}
-                onChange={(e) => setParty({ ...party, phone: e.target.value })}
-              />
-            </label>
-            <label className="field">
-              Email
-              <input
-                value={party.email}
-                type="email"
-                maxLength={250}
-                onChange={(e) => setParty({ ...party, email: e.target.value })}
-              />
-            </label>
-            <label className="field bs-wide">
-              Address
-              <textarea
-                rows={2}
-                value={party.address}
-                maxLength={500}
-                onChange={(e) => setParty({ ...party, address: e.target.value })}
-              />
-            </label>
-            {ctx.data.demo && !ctx.data.staging && (
-              <ContactFields party={party} data={ctx.data} change={setParty} />
-            )}
-          </div>
-          {initial.id && lockRole && (
-            <p className="muted">This contact is linked to bonds. Changes apply to all linked records.</p>
-          )}
-          {initial.role === 'Law firm' && party.name !== initial.name && initial.id && (
-            <p className="muted">
-              Reassign explicitly linked contacts before renaming a firm. Older contacts match only a unique
-              firm name.
-            </p>
-          )}
-        </div>
-        <div className="bs-foot">
-          <button type="button" className="btn" onClick={cancel}>
-            Cancel
-          </button>
-          <button type="submit" disabled={busy || !dirty || !party.name.trim()} className="btn primary">
-            {busy ? 'Saving…' : 'Save party'}
-          </button>
-        </div>
-      </form>
-    </Layer>
-  )
-}
-
-export function Parties(ctx: Context) {
-  const { data, office, openBond, log } = ctx
-  const editableRoles = roles.filter((r) => canEditParty(data, r))
-  const [q, setQuery] = useState('')
-  const [role, setRole] = useState('')
-  const [activeFilter, setActiveFilter] = useState('')
-  const [page, setPage] = useState(0)
-  const [selected, setSelected] = useState('')
-  const [edit, setEdit] = useState<Party | null>(null)
-  const associates = useMemo(() => {
-    const groups = new Map<string, Party[]>()
-    const branches = new Map<string, number>()
-    for (const p of data.parties) {
-      const key = p.name.trim().toLowerCase()
-      if (p.role === 'Law firm') branches.set(key, (branches.get(key) || 0) + 1)
-    }
-    for (const p of data.parties) {
-      if (!p.company || !['Attorney', 'Paralegal'].includes(p.role)) continue
-      const firm = p.firmId ? 'firm:' + p.firmId : p.company.trim().toLowerCase()
-      if (!p.firmId && (branches.get(firm) || 0) > 1) continue
-      if (!groups.has(firm)) groups.set(firm, [])
-      groups.get(firm)?.push(p)
-    }
-    return groups
-  }, [data.parties])
-  const byParty = useMemo(() => {
-    const map = new Map<string, Bond[]>()
-    for (const b of data.bonds) {
-      for (const [field] of links) {
-        const id = b[field]
-        if (!id) continue
-        if (!map.has(id)) map.set(id, [])
-        map.get(id)?.push(b)
-      }
-    }
-    for (const p of data.parties) {
-      if (p.role !== 'Law firm') continue
-      const people = [
-        ...(associates.get('firm:' + p.id) || []),
-        ...(associates.get(p.name.trim().toLowerCase()) || []),
-      ]
-      map.set(p.id, [...new Set(people.flatMap((person) => map.get(person.id) || []))])
-    }
-    return map
-  }, [data.bonds, data.parties, associates])
-  const filtered = useMemo(() => {
-    const term = q.trim().toLowerCase()
-    const phone = term.replace(/\D/g, '')
-    return data.parties
-      .filter((p) => {
-        if (role && p.role !== role) return false
-        if (role === 'Subagent' && activeFilter && (activeFilter === 'Inactive') !== !!p.inactive)
-          return false
-        if (office && !byParty.get(p.id)?.some((b) => b.office === office)) return false
-        return (
-          [
-            p.name,
-            p.company,
-            p.address,
-            p.city,
-            p.state,
-            p.zip,
-            p.branch,
-            p.title,
-            p.fax,
-            p.email,
-            p.phone,
-          ].some((s) => s?.toLowerCase().includes(term)) ||
-          byParty
-            .get(p.id)
-            ?.some((b) => (!office || b.office === office) && b.number.toLowerCase().includes(term)) ||
-          (!!phone && !/[a-z]/i.test(term) && p.phone.replace(/\D/g, '').includes(phone))
-        )
-      })
-      .sort(byName)
-  }, [data.parties, role, office, q, byParty, activeFilter])
-  const pages = Math.ceil(filtered.length / 20)
-  const index = Math.max(0, Math.min(pages - 1, page))
-  const rows = filtered.slice(index * 20, (index + 1) * 20)
-  const selectedParty = data.parties.find((p) => p.id === selected)
-  const related = byParty.get(selected) || []
-  const firmContacts =
-    selectedParty?.role === 'Law firm'
-      ? [
-          ...(associates.get('firm:' + selectedParty.id) || []),
-          ...(associates.get(selectedParty.name.trim().toLowerCase()) || []),
-        ]
-      : undefined
-  useEffect(() => {
-    setPage(0)
-  }, [office])
-  function startEdit(p: Party) {
-    setEdit(p)
-    void log(p.id ? 'Opened party editor' : 'Started party', p.id ? p.name : p.role)
-  }
-  function selectParty(p: Party) {
-    setSelected(p.id)
-    void log('Viewed party', p.name)
-  }
-  return (
-    <>
-      <div className="page-head">
-        <div>
-          <h1>Bond parties</h1>
-          <div className="muted">
-            {filtered.length.toLocaleString()} {filtered.length === 1 ? 'contact' : 'contacts'} ·{' '}
-            {office || 'All offices'}
-          </div>
-        </div>
-        {editableRoles.length > 0 && (!role || editableRoles.includes(role)) && (
-          <button className="btn primary" onClick={() => startEdit(emptyParty(role || editableRoles[0]))}>
-            <UserPlus size={17} /> Add party
-          </button>
-        )}
-      </div>
-      <section className="panel bs-directory">
-        <div className="bs-toolbar">
-          <label className="bs-search">
-            <Search size={17} />
-            <input
-              value={q}
-              type="search"
-              aria-label="Search parties"
-              placeholder="Name, firm, email, phone or bond #"
-              onChange={(e) => {
-                setQuery(e.target.value)
-                setPage(0)
-              }}
-              onBlur={() => {
-                if (q.trim()) void log('Searched parties', filtered.length + ' results')
-              }}
-            />
-          </label>
-          <select
-            value={role}
-            aria-label="Party role"
-            onChange={(e) => {
-              setRole(e.target.value)
-              setActiveFilter('')
-              setPage(0)
-              void log('Filtered parties', e.target.value || 'All roles')
-            }}
-          >
-            <option value="">All roles</option>
-            <Choices values={roles} />
-          </select>
-          {data.demo && role === 'Subagent' && (
-            <select
-              value={activeFilter}
-              aria-label="Subagent status"
-              onChange={(e) => {
-                setActiveFilter(e.target.value)
-                setPage(0)
-                void log('Filtered subagent status', e.target.value || 'All statuses')
-              }}
-            >
-              <option value="">All statuses</option>
-              <option>Active</option>
-              <option>Inactive</option>
-            </select>
-          )}
-        </div>
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Role</th>
-                <th>Company / firm</th>
-                <th>Phone</th>
-                <th>Email</th>
-                <th>Bonds</th>
-                <th aria-label="View" />
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((p) => {
-                const count = byParty.get(p.id)?.length || 0
-                return (
-                  <tr key={p.id} onClick={() => selectParty(p)}>
-                    <td>
-                      <button className="bs-person">
-                        <span className="bs-monogram">{initials(p.name)}</span>
-                        {p.name}
-                      </button>
-                    </td>
-                    <td>
-                      <span className="badge">
-                        {p.role}
-                        {p.inactive ? ' · Inactive' : ''}
-                      </span>
-                    </td>
-                    <td>
-                      {p.role === 'Law firm'
-                        ? [
-                            p.branch,
-                            (associates.get('firm:' + p.id)?.length || 0) +
-                              (associates.get(p.name.trim().toLowerCase())?.length || 0) +
-                              ' contacts',
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')
-                        : p.company || '—'}
-                    </td>
-                    <td>{p.phone || '—'}</td>
-                    <td>{p.email || '—'}</td>
-                    <td>{count}</td>
-                    <td>
-                      <ChevronRight size={16} className="muted" />
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-        {!filtered.length && (
-          <Empty>
-            No parties match your search.{office && ' Choose all offices to include unassigned contacts.'}
-          </Empty>
-        )}
-        <div className="bs-pager">
-          <span>
-            {filtered.length
-              ? index * 20 + 1 + '–' + (index * 20 + rows.length) + ' of ' + filtered.length.toLocaleString()
-              : '0 results'}
-          </span>
-          <button
-            className="icon-btn"
-            disabled={!index}
-            aria-label="Previous page"
-            onClick={() => {
-              setPage(index - 1)
-              void log('Viewed parties', 'Page ' + index)
-            }}
-          >
-            <ChevronLeft size={17} />
-          </button>
-          <button
-            className="icon-btn"
-            disabled={index + 1 >= pages}
-            aria-label="Next page"
-            onClick={() => {
-              setPage(index + 1)
-              void log('Viewed parties', 'Page ' + (index + 2))
-            }}
-          >
-            <ChevronRight size={17} />
-          </button>
-        </div>
-      </section>
-      {selectedParty && !edit && (
-        <Layer label="Party details" close={() => setSelected('')}>
-          <div className="bs-top">
-            <h2>Party details</h2>
-            <Close onClick={() => setSelected('')} />
-          </div>
-          <div className="bs-pad">
-            <PartyCard party={selectedParty} />
-            <PartyContact party={selectedParty} demo={data.demo} />
-            {!!firmContacts?.length && (
-              <Section title="Firm contacts" icon={<Building2 />}>
-                {firmContacts.map((p) => (
-                  <button key={p.id} className="bs-list-button" onClick={() => selectParty(p)}>
-                    <div>
-                      <strong>{p.name}</strong>
-                      <span>
-                        {p.role} · {p.email || p.phone}
-                      </span>
-                    </div>
-                    <ChevronRight size={16} />
-                  </button>
-                ))}
-              </Section>
-            )}
-            <Section
-              title={
-                (selectedParty.role === 'Law firm' ? 'Firm bonds' : 'Linked bonds') +
-                ' (' +
-                related.length +
-                ')'
-              }
-              icon={<ShieldCheck />}
-            >
-              {!related.length && <Empty>This party is not linked to a bond.</Empty>}
-              {related.map((b) => (
-                <button
-                  key={b.id}
-                  className="bs-list-button"
-                  onClick={() => {
-                    setSelected('')
-                    openBond(b.id)
-                  }}
-                >
-                  <div>
-                    <strong>{nameOf(b)}</strong>
-                    <span>
-                      {b.type} · {b.office}
-                    </span>
-                  </div>
-                  <span className="badge">{b.status}</span>
-                  <ArrowUpRight size={16} />
-                </button>
-              ))}
-            </Section>
-          </div>
-          {canEditParty(data, selectedParty.role) && !selectedParty.readOnly && (
-            <div className="bs-foot">
-              <button className="btn primary" onClick={() => startEdit(selectedParty)}>
-                <Pencil size={15} /> Edit party
-              </button>
-            </div>
-          )}
-        </Layer>
-      )}
-      {edit && canEditParty(data, edit.role) && !edit.readOnly && (
-        <PartyEditor
-          ctx={ctx}
-          initial={edit}
-          lockRole={edit.role !== 'Law firm' && !!byParty.get(edit.id)?.length}
-          onSaved={(id) => {
-            setEdit(null)
-            setSelected(id)
-          }}
-          close={() => setEdit(null)}
-        />
-      )}
-    </>
-  )
-}
-
 function PartyPicker({
   id,
   parties,
@@ -847,10 +162,7 @@ function PartyPicker({
   const selected = parties.find((p) => p.id === value)
   const term = query?.trim().toLowerCase() || ''
   const matches = parties.filter(
-    (p) =>
-      p.role === role &&
-      (!p.inactive || value === p.id) &&
-      (!term || [p.name, p.email, p.company, p.phone, p.address].join(' ').toLowerCase().includes(term)),
+    (p) => p.role === role && (!p.inactive || value === p.id) && matchesContact(p, term),
   )
   const options = matches.slice(0, 50)
   const active = query !== null
@@ -921,7 +233,11 @@ function PartyPicker({
               onClick={() => choose(p.id)}
             >
               <strong>{p.name}</strong>
-              <small>{[p.company, p.email || p.phone || p.address].filter(Boolean).join(' · ')}</small>
+              <small>
+                {[p.company !== p.name ? p.company : '', p.email || p.phone || p.mobile || p.address]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </small>
             </div>
           ))}
           {!matches.length && <p>No matches. Use + to add a contact.</p>}
@@ -1063,6 +379,15 @@ function BondEditor({
     }
   }
   const parties = useMemo(() => [...ctx.data.parties].sort(byName), [ctx.data.parties])
+  function assignParty(field: LinkField, value: string, created?: Party) {
+    const next = { ...b, [field]: value }
+    if (field === 'subagent' && b.subagent !== value && ctx.data.demo && !ctx.data.staging) {
+      const agent = created ?? parties.find((p) => p.id === value)
+      next.subagentCommission =
+        value === base.subagent ? base.subagentCommission : (agent?.defaultCommission ?? undefined)
+    }
+    setBond(next)
+  }
   const types = refs.filter((r) => r.kind === 'Bond type' && r.category === b.category)
   const term = types.find((r) => r.name === b.type)?.term
   const statusOptions = bondStatuses(ctx.data, base.status).filter(
@@ -1290,7 +615,7 @@ function BondEditor({
                       parties={parties}
                       role={role}
                       value={b[field]}
-                      onChange={(value) => setBond({ ...b, [field]: value })}
+                      onChange={(value) => assignParty(field, value)}
                     />
                     {canEditParty(ctx.data, role) && (
                       <button
@@ -1319,6 +644,27 @@ function BondEditor({
                   />
                 </select>
               </label>
+              {ctx.data.demo && !ctx.data.staging && b.subagent && (
+                <label className="field">
+                  Subagent commission (%)
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step="0.01"
+                    key={b.subagent}
+                    defaultValue={b.subagentCommission ?? ''}
+                    placeholder="No rate set"
+                    onChange={(e) =>
+                      setBond({
+                        ...b,
+                        subagentCommission: e.target.value === '' ? null : Number(e.target.value),
+                      })
+                    }
+                  />
+                  <small>Applies to this bond only.</small>
+                </label>
+              )}
               {ctx.data.demo && b.mailTo === 'Other' && (
                 <label className="field bs-wide">
                   Other invoice recipient
@@ -1457,8 +803,8 @@ function BondEditor({
           ctx={ctx}
           lockRole
           close={() => setNewContact(null)}
-          onSaved={(partyId) => {
-            setBond({ ...b, [newContact]: partyId })
+          onSaved={(partyId, party) => {
+            assignParty(newContact, partyId, party)
             setNewContact(null)
           }}
         />
@@ -2833,6 +2179,9 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                   <>
                     <PartyCard party={p} />
                     <PartyContact party={p} demo={data.demo} bondId={b.id} />
+                    {p.role === 'Subagent' && b.subagentCommission != null && (
+                      <span className="muted">Commission on this bond · {b.subagentCommission}%</span>
+                    )}
                   </>
                 ) : (
                   <span className="muted">Not assigned</span>

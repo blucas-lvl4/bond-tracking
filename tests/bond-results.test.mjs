@@ -115,3 +115,29 @@ test('the preview uses office invoice wording and separates distinct class templ
     ['Civil sample text', 'Standard sample text'],
   )
 })
+
+test('simulated invoice groups follow the selected party delivery list and mail-only preference', () => {
+  const recipient = {
+    ...lawyer,
+    invoiceEmail: true,
+    invoiceRecipients: ['one@example.org', 'two@example.net'],
+  }
+  const rows = invoicePlan(
+    [local],
+    [
+      bill(local, 'invoice-a', { recipient }),
+      bill(local, 'invoice-b', { recipient: { ...recipient, invoiceEmail: false, invoiceMail: true } }),
+      bill(local, 'invoice-c', {
+        recipient: { ...recipient, invoiceRecipients: ['one@example.org', 'other@invalid.test'] },
+      }),
+    ],
+  )
+  assert.deepEqual(
+    rows.eligible.map((r) => r.email),
+    ['one@example.org, two@example.net'],
+  )
+  assert.deepEqual(
+    rows.skipped.map((r) => r.reason),
+    ['Mail only', 'Use a sample address'],
+  )
+})

@@ -1,3 +1,5 @@
+import { invoicePlan, emailGroups } from './bondResults'
+import { delivery } from './partyDirectory'
 import { useState } from 'react'
 import { Mail, Printer } from 'lucide-react'
 import type { Bill } from './Finance'
@@ -74,25 +76,25 @@ export function InvoiceBatch({ ctx, bills, scope, printInvoices, print, close }:
       (!month || b.invoice.issued.startsWith(month)) &&
       (!recipient || recipient === (b.recipient?.id || b.bond.otherRecipient || 'other')),
   )
-  const groups = new Map<string, Bill[]>()
-  let skipped = 0
-  for (const b of rows) {
-    const to = b.recipient?.email
-    if (!to || !/^[-a-z\d._+]+@example\.(com|net|org|invalid)$/i.test(to) || b.balance <= 0) {
-      skipped++
-      continue
-    }
-    if (!groups.has(to)) groups.set(to, [])
-    groups.get(to)!.push(b)
-  }
+  const addresses = invoicePlan(
+    rows.map((b) => b.bond),
+    rows,
+    ctx.data.officePrint,
+  )
+  const targets = new Set(addresses.eligible.map((b) => b.invoice.id))
+  const groups = emailGroups(addresses.eligible, targets)
+  const skipped = rows.length - targets.size
+  const details = new Map(
+    [...addresses.eligible, ...addresses.skipped].map((b) => [b.invoice.id, b.reason || b.email]),
+  )
   const title = [scope, month, names.get(recipient), unpaid ? 'Outstanding' : 'All posted']
     .filter(Boolean)
     .join(' · ')
   async function simulate() {
-    if (busy || !groups.size) return
+    if (busy || !groups.length) return
     setBusy(true)
     try {
-      const all = Array.from(groups.values()).flat()
+      const all = addresses.eligible
       for (let i = 0; i < all.length; i += 8) {
         await ctx.log(
           'Simulated batch invoice email',
@@ -105,7 +107,7 @@ export function InvoiceBatch({ ctx, bills, scope, printInvoices, print, close }:
       }
       setSent(
         'Simulated ' +
-          countLabel(groups.size, 'email') +
+          countLabel(groups.length, 'email') +
           ' covering ' +
           countLabel(all.length, 'invoice') +
           '. No email left the demo.',
@@ -165,7 +167,8 @@ export function InvoiceBatch({ ctx, bills, scope, printInvoices, print, close }:
                     </td>
                     <td>
                       {b.recipient?.name || b.bond.otherRecipient || 'Unassigned'}
-                      <small>{b.recipient?.email}</small>
+                      <small>{b.recipient && delivery(b.recipient)}</small>
+                      <small>{details.get(b.invoice.id)}</small>
                     </td>
                     <td>{money(b.balance)}</td>
                   </tr>
@@ -178,8 +181,8 @@ export function InvoiceBatch({ ctx, bills, scope, printInvoices, print, close }:
           </div>
           <p className="muted fin-wide" role="status">
             {sent ||
-              'Email simulation groups outstanding invoices by example email address. ' +
-                countLabel(groups.size, 'recipient') +
+              'Email simulation uses example addresses only and skips mail-only contacts. ' +
+                countLabel(groups.length, 'email') +
                 ' · ' +
                 skipped +
                 ' skipped. No messages are delivered.'}
@@ -205,7 +208,11 @@ export function InvoiceBatch({ ctx, bills, scope, printInvoices, print, close }:
         <button className="btn small" disabled={!rows.length || busy} onClick={() => printInvoices(rows)}>
           <Printer /> Print invoices
         </button>
-        <button className="btn primary small" disabled={busy || !groups.size} onClick={() => void simulate()}>
+        <button
+          className="btn primary small"
+          disabled={busy || !groups.length}
+          onClick={() => void simulate()}
+        >
           <Mail />
           {busy ? 'Simulating…' : sent ? 'Simulate resend' : 'Simulate email'}
         </button>

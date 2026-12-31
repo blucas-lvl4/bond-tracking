@@ -77,7 +77,11 @@ const formOpen = () => !!document.querySelector('[aria-modal="true"]')
 
 function matches(data: Data, number: string) {
   const phone = normalized(number)
-  const parties = phone ? data.parties.filter((p) => normalized(p.phone) === phone) : []
+  const parties = phone
+    ? data.parties.filter(
+        (p) => normalized(p.phone) === phone || (data.demo && normalized(p.mobile || '') === phone),
+      )
+    : []
   const ids = new Set(parties.map((p) => p.id))
   const bonds = data.bonds.filter((b) =>
     [b.principal, b.attorney, b.paralegal, b.obligee, b.subagent].some((id) => ids.has(id)),
@@ -107,7 +111,12 @@ function findCallers(data: Data, search: string) {
     (!query ||
       [party.name, party.company, party.role, party.phone].join(' ').toLowerCase().includes(query) ||
       (digits && party.phone.replace(/\D/g, '').includes(digits)))
-  const callers = data.parties.filter(result)
+  const callers = data.parties
+    .flatMap((p) => {
+      if (!data.demo || !p.mobile || normalized(p.mobile) === normalized(p.phone)) return [p]
+      return [p, { ...p, phone: p.mobile, role: p.role + ' · Mobile' }]
+    })
+    .filter(result)
   if (query) return callers.slice(0, 8)
   // Surface both single-record callers and parties who may have several bonds.
   const examples = [callers.find((p) => p.role === 'Principal'), callers.find((p) => p.role === 'Attorney')]
@@ -242,13 +251,14 @@ export function Phone(props: Props) {
     const clickToCall = (e: Event) => {
       if (!(e instanceof CustomEvent)) return
       const p = context.current.data.parties.find((p) => p.id === e.detail?.partyId)
-      if (!p || !normalized(p.phone)) return
+      const number = e.detail?.mobile ? p?.mobile : p?.phone
+      if (!number || !normalized(number)) return
       if (live.current) {
         show(true)
         setError('End the current call before starting another.')
         return
       }
-      incoming(p.phone, undefined, true, e.detail.bondId)
+      incoming(number, undefined, true, e.detail.bondId)
     }
     window.addEventListener('sample-dial', clickToCall)
     return () => window.removeEventListener('sample-dial', clickToCall)
@@ -697,7 +707,7 @@ export function Phone(props: Props) {
                     </label>
                     <div className="phone-list">
                       {samples.map((p) => (
-                        <button key={p.id} onClick={() => incoming(p.phone)}>
+                        <button key={p.id + p.phone} onClick={() => incoming(p.phone)}>
                           <i className="phone-face">{initials(p.name)}</i>
                           <span>
                             <strong>{p.name}</strong>
@@ -755,7 +765,7 @@ export function Phone(props: Props) {
                       className="btn primary"
                       disabled={!normalized(dial)}
                       onClick={() => {
-                        const sample = dialMatch[0]?.phone
+                        const sample = dialMatch.length ? dial : undefined
                         incoming(sample || 'Unknown caller', undefined, true)
                       }}
                     >

@@ -1,0 +1,371 @@
+.pt-sort {
+  display: none;
+}
+.pt-actions,
+.pt-summary,
+.pt-shortcuts button,
+.pt-shortcuts button > * {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.pt-actions .btn {
+  white-space: nowrap;
+}
+.pt-groups,
+.pt-pages {
+  white-space: nowrap;
+  gap: 24px;
+}
+.pt-groups button,
+.pt-pages button {
+  flex-shrink: 0;
+}
+.pt-groups {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.pt-directory td[data-column='Role'] {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.pt-groups button {
+  padding-block: 19px 16px;
+}
+.pt-groups button[aria-current] span {
+  background: var(--tint);
+}
+.pt-directory .bs-toolbar {
+  flex-wrap: wrap;
+  justify-content: start;
+  gap: 10px;
+}
+.pt-directory .bs-search {
+  flex: 1 1 176px;
+  width: auto;
+}
+.pt-directory .bs-search:first-child {
+  flex: 2 1 275px;
+}
+.pt-directory .bs-toolbar select {
+  width: auto;
+  min-width: 126px;
+}
+.pt-directory .bs-toolbar select,
+.pt-directory .bs-search input {
+  height: 39px;
+  font-size: 13px;
+}
+.pt-directory .pt-explain {
+  padding: 0 20px 13px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.pt-directory th button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pt-directory th svg {
+  width: 13px;
+  height: 13px;
+  opacity: 0.59;
+}
+.pt-directory th[aria-sort] button,
+.pt-directory th button:hover {
+  color: var(--accent);
+}
+.pt-directory td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 285px;
+  padding-block: 13px;
+}
+.pt-directory td[data-column='Name'] {
+  min-width: 187px;
+}
+.pt-directory td[data-column='Contact'] {
+  min-width: 162px;
+}
+.pt-directory td[data-column='Address'],
+.pt-directory td[data-column='Company / branch'] {
+  min-width: 139px;
+  max-width: 240px;
+  color: var(--secondary);
+}
+.pt-directory td small,
+.pt-event small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  margin-top: 3px;
+}
+.pt-directory .pt-total {
+  display: inline-block;
+  text-align: center;
+  min-width: 28px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: var(--soft);
+  color: var(--secondary);
+  font-weight: 550;
+}
+.pt-directory tr:hover .pt-total {
+  background: var(--tint);
+  color: var(--accent);
+}
+.pt-directory td .pt-active {
+  color: var(--green);
+}
+.pt-directory td .pt-quiet {
+  color: var(--amber);
+}
+.bs-monogram:is(.pt-Law, .pt-Attorney, .pt-Paralegal) {
+  color: var(--purple);
+  background: color-mix(in srgb, var(--purple) 12%, transparent);
+}
+.bs-monogram.pt-Subagent {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 12%, transparent);
+}
+.bs-monogram.pt-Obligee {
+  color: var(--amber);
+  background: color-mix(in srgb, var(--amber) 12%, transparent);
+}
+.pt-detail,
+.pt-roster,
+.pt-bond {
+  overflow-wrap: anywhere;
+}
+.pt-detail .bs-defs {
+  margin-top: 18px;
+}
+.pt-note,
+.pt-roster {
+  padding: 12px 14px;
+  background: var(--soft);
+  border-radius: 10px;
+  white-space: pre-wrap;
+  font-size: 13px;
+}
+.pt-roster {
+  padding-left: 32px;
+  line-height: 1.9;
+}
+.pt-shortcuts,
+.pt-assignments {
+  display: grid;
+  gap: 10px;
+}
+.pt-shortcuts button,
+.pt-bond,
+.pt-event {
+  border: 1px solid var(--line);
+  padding: 15px;
+  border-radius: 12px;
+  background: var(--panel);
+  text-align: left;
+  font-size: 13px;
+}
+.pt-shortcuts button,
+.pt-summary {
+  justify-content: space-between;
+  font-weight: 550;
+}
+.pt-shortcuts button b,
+.pt-shortcuts svg,
+.pt-bond svg {
+  color: var(--accent);
+}
+.pt-shortcuts button:hover,
+.pt-bond:hover {
+  background: var(--soft);
+  border-color: var(--accent);
+}
+.pt-bond {
+  display: grid;
+  gap: 4px;
+  line-height: 1.45;
+  color: var(--secondary);
+  min-width: 0;
+}
+.pt-bond .pt-summary {
+  color: var(--text);
+  font-weight: 500;
+}
+.pt-bond .pt-summary:first-child {
+  margin-bottom: 5px;
+  font-size: 15px;
+}
+.pt-bond .pt-summary:last-child {
+  margin-top: 6px;
+}
+.pt-summary {
+  font-size: 13px;
+}
+.pt-event summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.pt-event p {
+  margin-top: 9px;
+  line-height: 1.55;
+  color: var(--secondary);
+}
+.pt-event b {
+  text-transform: capitalize;
+}
+.pt-find {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+}
+.pt-find .btn {
+  min-height: 39px;
+}
+.pt-footer {
+  gap: 7px;
+}
+.pt-footer .btn:first-child:not(.primary) {
+  margin-right: auto;
+}
+@media (max-width: 750px) {
+  .pt-groups,
+  .pt-pages {
+    padding-inline: 15px;
+    gap: 0 17px;
+  }
+  .pt-directory .bs-toolbar {
+    padding: 13px;
+    gap: 8px;
+  }
+  .pt-directory .bs-toolbar select {
+    flex: 1 1 116px;
+    font-size: 12px;
+    min-width: 0;
+  }
+  .pt-directory .bs-search:not(:first-child) {
+    flex-basis: 140px;
+  }
+  .pt-groups button {
+    padding-block: 12px;
+    font-size: 12px;
+  }
+  .pt-directory table,
+  .pt-directory tbody {
+    display: block;
+  }
+  .pt-directory thead {
+    display: none;
+  }
+  .pt-directory .pt-sort {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    border-top: 1px solid var(--line);
+    padding: 7px 14px;
+    background: var(--soft);
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .pt-sort select {
+    height: 30px;
+    min-height: 30px;
+    font-size: 12px;
+    color: var(--text);
+  }
+  .pt-sort .icon-btn {
+    height: 30px;
+    width: 30px;
+  }
+  .pt-directory tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 10px;
+    padding: 14px;
+    border-top: 1px solid var(--line);
+    align-items: start;
+  }
+  .pt-directory tr td[data-column] {
+    border: 0;
+    max-width: none;
+    min-width: 0;
+    padding: 0;
+    font-size: 12px;
+    grid-column: 1;
+    color: var(--secondary);
+  }
+  .pt-directory td[data-column='Name'] {
+    grid-row: 1;
+    color: var(--text);
+  }
+  .pt-directory td[data-column='Role'] {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    text-align: right;
+  }
+  .pt-directory td:is([data-column='Bonds'], [data-column='Commission'], [data-column='Attorneys']) {
+    grid-column: 2;
+    justify-self: end;
+  }
+  .pt-directory td:is([data-column='Bonds'], [data-column='Commission'], [data-column='Attorneys'])::after {
+    content: ' ' attr(data-column);
+    font-size: 11px;
+  }
+  .pt-directory td[data-column='Bonds'] {
+    grid-row: 2;
+  }
+  .pt-directory td:is([data-column='Commission'], [data-column='Attorneys']) {
+    grid-row: 3;
+  }
+  .pt-directory td[data-column='Contact'] {
+    grid-column: 1/-1;
+  }
+  .pt-directory td:last-child,
+  .pt-directory td[data-empty='true'] {
+    display: none;
+  }
+  .pt-directory .bs-person {
+    font-size: 14px;
+    gap: 8px;
+  }
+  .pt-directory .bs-monogram {
+    width: 27px;
+    height: 27px;
+    font-size: 10px;
+  }
+  .pt-footer .btn.small {
+    font-size: 12px;
+    padding: 8px 10px;
+  }
+}
+@media (max-width: 540px) {
+  .pt-find {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pt-actions {
+    gap: 6px;
+  }
+  .pt-actions .btn {
+    padding-inline: 10px;
+  }
+  .pt-pages {
+    flex-wrap: wrap;
+    column-gap: 13px;
+    row-gap: 0;
+  }
+  .pt-pages button {
+    font-size: 12px;
+    padding-block: 10px;
+  }
+  .pt-directory .bs-search:first-child {
+    flex-basis: 100%;
+  }
+  .pt-directory .bs-toolbar .bs-link {
+    padding: 9px;
+  }
+}

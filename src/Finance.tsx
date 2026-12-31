@@ -1,3 +1,4 @@
+import { delivery } from './partyDirectory'
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { createPortal, flushSync } from 'react-dom'
@@ -344,9 +345,11 @@ function PaperInvoice({ bill, demo, office }: { bill: Bill; demo: boolean; offic
       <p>
         {recipient?.name || bond.otherRecipient || bond.mailTo || 'Recipient unavailable'}
         <br />
-        {recipient?.company}
+        {recipient?.company !== recipient?.name && recipient?.company}
         <br />
-        {[recipient?.address, recipient?.city, recipient?.state, recipient?.zip].filter(Boolean).join(', ')}
+        {[recipient?.address, recipient?.address2, recipient?.city, recipient?.state, recipient?.zip]
+          .filter(Boolean)
+          .join(', ')}
       </p>
       {bond.invoiceNote && <p>{bond.invoiceNote}</p>}
       <h3>Bond {bondName(bond)}</h3>
@@ -883,8 +886,9 @@ function InvoiceDetail({
           <div>
             <small>Bill to · {bond.mailTo || 'Principal'}</small>
             {recipient?.name || bond.otherRecipient || 'Unassigned'}
+            {recipient && delivery(recipient) && <small>{delivery(recipient)}</small>}
             <small>
-              {[recipient?.address, recipient?.city, recipient?.state, recipient?.zip]
+              {[recipient?.address, recipient?.address2, recipient?.city, recipient?.state, recipient?.zip]
                 .filter(Boolean)
                 .join(', ')}
             </small>

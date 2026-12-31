@@ -26,6 +26,25 @@ export const statuses = [
 ]
 export const roles = ['Principal', 'Obligee', 'Attorney', 'Law firm', 'Paralegal', 'Subagent']
 export type Party = {
+  updatedAt?: string
+  archive?: { at: string; by: string; reason: string }
+  firstName?: string
+  middleName?: string
+  lastName?: string
+  mobile?: string
+  extension?: string
+  barNumber?: string
+  address2?: string
+  notes?: string
+  fiduciary?: boolean
+  referralSource?: string
+  defaultCommission?: number | null
+  invoiceFrequency?: 'Daily' | 'Bi-Monthly' | 'Monthly' | ''
+  invoiceEmail?: boolean
+  invoiceMail?: boolean
+  invoiceRecipients?: string[]
+  alternateAddresses?: string[]
+  labelText?: string
   readOnly?: boolean
   id: string
   name: string
@@ -89,6 +108,7 @@ export type Bond = {
   attorney: string
   paralegal: string
   subagent: string
+  subagentCommission?: number | null
   flags: string[]
   mailTo: string
   additionalInfo?: string
@@ -203,6 +223,7 @@ export type Audit = {
 }
 export type User = { id: string; name: string; role: string }
 export type Data = {
+  archivedParties?: Party[]
   archivedBonds?: ArchivedBond[]
   codes?: AdminCode[]
   ledgerUsage?: Record<string, number>

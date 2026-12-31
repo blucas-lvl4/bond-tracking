@@ -1,6 +1,6 @@
 import { tableCodes } from './codeTables'
 import { can, accountStatusFor, accountStatuses } from './common'
-import type { Data, Bond, Party, Reference } from './types'
+import type { Data, Bond, Reference } from './types'
 
 export function CollectionFields({ b, data, change }: { b: Bond; data: Data; change: (b: Bond) => void }) {
   return (
@@ -84,93 +84,6 @@ export function CollectionFields({ b, data, change }: { b: Bond; data: Data; cha
     </>
   )
 }
-export function ContactFields({
-  party: p,
-  data,
-  change,
-}: {
-  party: Party
-  data: Data
-  change: (next: Party) => void
-}) {
-  const firms = data.parties
-    .filter((f) => f.role === 'Law firm' && f.id !== p.id)
-    .sort((a, b) => a.name.localeCompare(b.name))
-  return (
-    <>
-      {['Attorney', 'Paralegal'].includes(p.role) && (
-        <label className="field bs-wide">
-          Linked law firm
-          <select
-            value={p.firmId || ''}
-            onChange={(e) =>
-              change({
-                ...p,
-                firmId: e.target.value,
-                company: firms.find((f) => f.id === e.target.value)?.name || '',
-              })
-            }
-          >
-            <option value="">Use company name only</option>
-            {firms.map((f) => (
-              <option value={f.id} key={f.id}>
-                {[f.name, f.branch, f.city].filter(Boolean).join(' · ')}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {(
-        [
-          ['city', 'City'],
-          ['state', 'State'],
-          ['zip', 'ZIP code'],
-          ['fax', 'Fax'],
-          ['branch', 'Branch'],
-          ['title', 'Title'],
-        ] as const
-      )
-        .filter(([key]) =>
-          key === 'branch'
-            ? p.role === 'Law firm'
-            : key !== 'title' || ['Attorney', 'Paralegal', 'Law firm'].includes(p.role),
-        )
-        .map(([key, label]) => (
-          <label className="field" key={key}>
-            {label}
-            <input
-              list={key === 'title' ? 'admin-titles' : undefined}
-              maxLength={120}
-              value={p[key] || ''}
-              onChange={(e) => change({ ...p, [key]: e.target.value })}
-            />
-          </label>
-        ))}
-      <datalist id="admin-titles">
-        {tableCodes(data)
-          .filter((c) => c.kind === 'title' && c.active)
-          .map((c) => (
-            <option key={c.id} value={c.name}>
-              {c.code}
-            </option>
-          ))}
-      </datalist>
-      {p.role === 'Subagent' && (
-        <label className="field">
-          Status
-          <select
-            value={p.inactive ? 'Inactive' : 'Active'}
-            onChange={(e) => change({ ...p, inactive: e.target.value === 'Inactive' })}
-          >
-            <option>Active</option>
-            <option>Inactive</option>
-          </select>
-        </label>
-      )}
-    </>
-  )
-}
-
 export function ReferenceFields({
   r,
   data,

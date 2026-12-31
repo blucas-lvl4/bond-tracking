@@ -56,10 +56,11 @@ import { AuditLog, Dialog, Directory, Maintenance, useLogFilter, type DirectoryR
 import { Finance } from './Finance'
 import { ArchivedBonds } from './BondArchive'
 import { availableReports } from './reportCatalog'
-import { BondPanel, Parties } from './Records'
+import { BondPanel } from './Records'
 import { SampleMigration } from './SampleMigration'
 import { Phone } from './Phone'
 
+const Parties = lazy(async () => ({ default: (await import('./Parties')).Parties }))
 const Imports = lazy(async () => ({ default: (await import('./Imports')).Imports }))
 const Reports = lazy(async () => ({ default: (await import('./Reports')).Reports }))
 const Administration = lazy(async () => ({ default: (await import('./Administration')).Administration }))
@@ -678,7 +679,11 @@ function App() {
               renderBond={browseResults && bond ? renderBond : undefined}
             />
           )}
-          {page === 'Bond parties' && <Parties {...ctx} />}
+          {page === 'Bond parties' && (
+            <Suspense fallback={<p>Loading bond parties…</p>}>
+              <Parties {...ctx} />
+            </Suspense>
+          )}
           {(page === 'Invoices' || page === 'Accounting') && (
             <Finance key={page} {...ctx} page={page} bondId={invoiceId} clearBond={() => selectBilling('')} />
           )}

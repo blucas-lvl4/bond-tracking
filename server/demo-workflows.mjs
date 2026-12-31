@@ -1,7 +1,73 @@
 import { randomUUID } from 'node:crypto'
 import { check } from './store.mjs'
 import { ledgerBalance } from './cash-receipts.mjs'
+import { recipients } from './office-settings.mjs'
 import options from '../src/demo-options.json' with { type: 'json' }
+
+function commission(value) {
+  check(
+    Number.isFinite(value) && value >= 0 && value <= 100 && Math.round(value * 100) / 100 === value,
+    'Enter a subagent commission from 0 to 100 with up to two decimal places.',
+  )
+  return value
+}
+
+function partyDetails(row, input, old, string) {
+  // Older editors omit these optional fields. Empty strings, false, [] and a
+  // null percentage explicitly clear previously saved values.
+  const get = (key, fallback) => (input[key] === undefined ? (old?.[key] ?? fallback) : input[key])
+  function text(key, label, length) {
+    const value = string(get(key, ''), label, length)
+    if (value) row[key] = value
+  }
+  function flag(key) {
+    const value = get(key, false)
+    check(typeof value === 'boolean', 'Invalid party option.')
+    if (value) row[key] = true
+  }
+
+  text('firstName', 'first name', 80)
+  text('middleName', 'middle name', 80)
+  text('lastName', 'last name', 80)
+  text('address2', 'second address line', 250)
+  text('notes', 'party notes', 2000)
+  text('labelText', 'address label', 1000)
+  if (row.role === 'Principal' || row.role === 'Obligee') {
+    text('mobile', 'mobile number', 40)
+    flag('fiduciary')
+  }
+  if (row.role === 'Attorney') text('barNumber', 'bar number', 40)
+  if (row.role === 'Paralegal') text('extension', 'phone extension', 12)
+  if (row.role === 'Subagent') {
+    flag('inactive')
+    text('referralSource', 'referral source', 160)
+    const rate = get('defaultCommission', null)
+    if (rate !== null) row.defaultCommission = commission(rate)
+  }
+  if (row.role === 'Law firm') {
+    const addresses = get('alternateAddresses', [])
+    check(Array.isArray(addresses) && addresses.length <= 10, 'Use up to 10 alternate addresses.')
+    if (addresses.length)
+      row.alternateAddresses = addresses.map((item) => {
+        const address = string(item, 'alternate address', 500)
+        check(address, 'Enter a complete alternate address or remove the empty row.')
+        return address
+      })
+  }
+
+  const frequency = get('invoiceFrequency', '')
+  check(['', 'Daily', 'Bi-Monthly', 'Monthly'].includes(frequency), 'Choose a valid invoice frequency.')
+  if (frequency) row.invoiceFrequency = frequency
+  flag('invoiceEmail')
+  flag('invoiceMail')
+  const emails = get('invoiceRecipients', [])
+  check(Array.isArray(emails) && emails.length <= 10, 'Use up to 10 invoice recipients.')
+  if (emails.length)
+    row.invoiceRecipients = recipients(
+      emails.map((email) => string(email, 'recipient email', 250)),
+      'invoice',
+    )
+}
 
 export function sampleDetails(store, kind, row, input, old, { string, date }) {
   if (!store.demo || store.staging) return
@@ -58,15 +124,33 @@ export function sampleDetails(store, kind, row, input, old, { string, date }) {
         kind + ' is inactive.',
       )
     }
-    if (row.subagent && row.subagent !== old?.subagent)
-      check(!store.read('party', row.subagent).inactive, 'Choose an active subagent.')
+    if (row.subagent) {
+      // Snapshot the default only on assignment. Changing the party later
+      // must never reprice an existing bond, including one with no rate.
+      let rate = old?.subagentCommission
+      if (row.subagent !== old?.subagent) {
+        const agent = store.read('party', row.subagent)
+        check(!agent.inactive, 'Choose an active subagent.')
+        rate = agent.defaultCommission
+      }
+      if (input.subagentCommission !== undefined) rate = input.subagentCommission
+      if (rate != null) row.subagentCommission = commission(rate)
+    }
   }
   if (kind === 'party') {
     text('title branch city state zip fax firmId')
+    if (old && row.role !== old.role) {
+      if (!['Attorney', 'Paralegal'].includes(row.role) && input.firmId === undefined) delete row.firmId
+      if (row.role !== 'Law firm') delete row.branch
+      if (!['Law firm', 'Attorney', 'Paralegal'].includes(row.role)) delete row.title
+    }
     if (row.firmId) {
       const firm = store.read('party', row.firmId)
       check(
-        row.id !== firm.id && firm.role === 'Law firm' && ['Attorney', 'Paralegal'].includes(row.role),
+        !firm.archive &&
+          row.id !== firm.id &&
+          firm.role === 'Law firm' &&
+          ['Attorney', 'Paralegal'].includes(row.role),
         'Choose a law firm for an attorney or paralegal.',
       )
       row.company = firm.name
@@ -80,7 +164,7 @@ export function sampleDetails(store, kind, row, input, old, { string, date }) {
         409,
       )
     }
-    if (row.role === 'Subagent' && input.inactive === true) row.inactive = true
+    partyDetails(row, input, old, string)
   }
   if (kind === 'reference' && row.kind !== 'Bond type') {
     text('address phone fax email')

@@ -751,6 +751,9 @@ export function Directory(props: DirectoryProps) {
         {!rows.length && (
           <div className="empty">
             No matching bonds.{' '}
+            {data.demo &&
+              !data.staging &&
+              'This demo searches fictional records only. Imported bonds are in local staging. '}
             <button className="text-link" onClick={clear}>
               Reset filters
             </button>

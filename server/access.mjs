@@ -4,6 +4,7 @@ import { readAdmin } from './admin.mjs'
 import catalog from '../src/permissions.json' with { type: 'json' }
 
 const partyFields = ['principal', 'obligee', 'attorney', 'paralegal', 'subagent']
+const partyGrant = (party) => catalog.find((p) => p.partyTypes?.includes(String(party.role).trim()))?.id
 const rights = new Map(
   Object.entries({
     bond: 'bonds.edit',
@@ -12,7 +13,7 @@ const rights = new Map(
     ewheel: 'billing.adjust',
     issue: 'bonds.issue',
     renew: 'bonds.renew',
-    party: 'parties.edit',
+    partymerge: 'parties.legal',
     note: 'notes.edit',
     document: 'files.upload',
     invoice: 'billing.invoice',
@@ -111,7 +112,7 @@ function scopedParties(parties, bonds, access) {
     for (const k of partyFields) if (bond[k]) ids.add(bond[k])
   }
   for (const p of parties) {
-    if (!['Attorney', 'Paralegal'].includes(p.role)) continue
+    if (p.archive || !['Attorney', 'Paralegal'].includes(p.role)) continue
     // Free-text company names are display data, never access grants.
     const firm = p.firmId
     if (!firm) continue
@@ -229,9 +230,16 @@ export function workspace(store, user) {
         return { name: u.name, code: u.employeeCode, newPercent, renewalPercent, commissionType, courts }
       })
   }
+  if (access) data.parties = scopedParties(data.parties, data.bonds, access)
+  if (editableDemo(store, user)) {
+    const archived = data.parties.filter(
+      (p) => p.archive && !p.readOnly && (!access || access.permissions.includes(partyGrant(p))),
+    )
+    if (archived.length) data.archivedParties = archived
+  }
+  data.parties = data.parties.filter((p) => !p.archive)
   if (!access) return excludeArchived(data, editableDemo(store, user))
   data.access = access
-  data.parties = scopedParties(data.parties, data.bonds, access)
   data.bonds = data.bonds.filter((b) => visible(access, b))
   const ids = new Set(data.bonds.map((b) => b.id))
   const linked = (r) => ids.has(r.bondId)
@@ -301,13 +309,11 @@ export function grantAction(store, user, action, input) {
     if (input.bondId) checkBond(store, a, input.bondId)
     return
   }
-  if (action === 'party' || action === 'reference') {
-    const permission = (record) =>
-      catalog.find((p) =>
-        action === 'party'
-          ? p.partyTypes?.includes(String(record.role).trim())
-          : p.referenceKind === String(record.kind).trim(),
-      )?.id
+  if (action === 'party' || action === 'partyarchive') {
+    if (action === 'party') requireGrant(a, partyGrant(input))
+    if (input.id || action === 'partyarchive') requireGrant(a, partyGrant(store.read('party', input.id)))
+  } else if (action === 'reference') {
+    const permission = (record) => catalog.find((p) => p.referenceKind === String(record.kind).trim())?.id
     requireGrant(a, permission(input))
     if (input.id) requireGrant(a, permission(store.read(action, input.id)))
   } else if (action === 'admincode') {
@@ -343,11 +349,15 @@ export function grantAction(store, user, action, input) {
       }
       break
     }
+    case 'partymerge':
+      inScope(a.allOffices)
+      break
+    case 'partyarchive':
     case 'party': {
       if (!a.allOffices) {
         const parties = contacts()
         if (input.id) inScope(parties.has(input.id) && !parties.get(input.id).readOnly)
-        if (input.firmId) inScope(parties.has(input.firmId))
+        if (action === 'party' && input.firmId) inScope(parties.has(input.firmId))
       }
       break
     }

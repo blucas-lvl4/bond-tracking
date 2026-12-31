@@ -1,4 +1,11 @@
 import { activeBond, archiveBond, postWheel } from './bond-processing.mjs'
+import {
+  activeParty,
+  archiveParty,
+  linkedToBond,
+  mergeFirms,
+  validatePartyEdit,
+} from './party-management.mjs'
 import { sampleDetails, receiptUpdate, ledgerBatch } from './demo-workflows.mjs'
 import { archiveUploads, ledgerBalance, postCashReceipt } from './cash-receipts.mjs'
 import { createHash, randomUUID } from 'node:crypto'
@@ -131,6 +138,10 @@ function record(store, user, kind, input, options = {}) {
     const max = key === 'text' ? 20000 : key === 'description' ? 4000 : 500
     row[key] = string(input[key] ?? '', key, max)
   }
+  if (kind === 'party' && store.demo && !store.staging && old) {
+    validatePartyEdit(store, old, row, input)
+    row.updatedAt = nextVersion(old)
+  }
   sampleDetails(store, kind, row, input, old, { string, date })
   const demoConfig =
     options.config ?? (editableDemo(store, user) && kind !== 'note' ? readAdmin(store) : undefined)
@@ -163,7 +174,7 @@ function record(store, user, kind, input, options = {}) {
       check(old?.status !== 'Unissued' || row.status !== 'Open', 'Use Issue bond to open this record.')
       for (const key of ['principal', 'obligee', 'attorney', 'paralegal', 'subagent']) {
         if (row[key]) {
-          const party = store.read('party', row[key])
+          const party = activeParty(store.read('party', row[key]))
           check(party.role.toLowerCase() === key, 'Choose a matching ' + key + ' record.')
         }
       }
@@ -189,14 +200,12 @@ function record(store, user, kind, input, options = {}) {
       if (store.demo && (old?.createdByProfile || (!old && user.access)))
         row.createdByProfile = old?.createdByProfile || user.access.id
       check(partyRoles.includes(row.role), 'Choose a party role.')
+      if (store.demo && old?.role === row.role && old.firmId !== row.firmId && row.firmId) {
+        label = 'Transferred ' + row.role.toLowerCase()
+        target = row.name + ' · ' + (old.company || 'Unlinked') + ' → ' + row.company
+      }
       if (old && old.role !== row.role) {
-        const linked = store.db
-          .prepare(
-            `SELECT 1 FROM active_records WHERE kind='bond' AND ?
-          IN (body->>'principal',body->>'obligee',body->>'attorney',body->>'paralegal',body->>'subagent')`,
-          )
-          .get(old.id)
-        check(!linked, 'A party linked to a bond cannot change roles.', 409)
+        check(!linkedToBond(store, old.id), 'A party linked to a bond cannot change roles.', 409)
       }
       break
     }
@@ -489,6 +498,12 @@ export function perform(store, user, action, input) {
       return ''
     }
     requireWriter(user)
+    if (action === 'partyarchive' || action === 'partymerge') {
+      check(editableDemo(store, user), 'This action requires the editable demo.', 403)
+      return action === 'partyarchive'
+        ? archiveParty(store, user, input, { nextVersion, string })
+        : mergeFirms(store, user, input, { nextVersion, string })
+    }
     if (action === 'bondarchive' || action === 'ewheel') {
       check(editableDemo(store, user), 'This action requires the editable demo.', 403)
       return action === 'bondarchive'

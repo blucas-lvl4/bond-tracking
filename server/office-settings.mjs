@@ -102,7 +102,7 @@ function text(value = '', label, limit, multiline = false) {
   return value.trim()
 }
 
-function recipients(list = [], label) {
+export function recipients(list = [], label) {
   check(Array.isArray(list) && list.length <= 50, 'Use up to 50 ' + label + ' recipients.')
   const emails = list.map((value) => {
     const email = text(value, label + ' email', 254).toLowerCase()

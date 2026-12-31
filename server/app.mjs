@@ -8,6 +8,7 @@ import { perform } from './actions.mjs'
 import {
   actingUser,
   checkBond,
+  editableDemo,
   profileHistory,
   profileRecent,
   requireGrant,
@@ -41,6 +42,8 @@ const demoActions = new Set([
   'bondarchive',
   'ewheel',
   'party',
+  'partyarchive',
+  'partymerge',
   'note',
   'issue',
   'renew',
@@ -236,9 +239,21 @@ export function app(primary, authenticate, dist = 'dist', editor) {
         return json(res, 200, profileRecent(store, user.access, office))
       }
       if (route === '/api/audit') {
+        requireGrant(user.access, 'audit.read')
+        if (url.searchParams.has('partyId')) {
+          check(editableDemo(store, user), 'Party history requires the editable demo.', 403)
+          requireGrant(user.access, 'system.manage')
+          const ids = url.searchParams.getAll('partyId')
+          check(
+            ids.length === 1 && !url.searchParams.has('bondId') && /^[a-z0-9_-]{1,128}$/i.test(ids[0]),
+            'Specify one valid party ID without a bond ID.',
+          )
+          const party = store.read('party', ids[0])
+          store.audit(user, 'Viewed party history', party.name + ' (' + party.id + ')')
+          return json(res, 200, store.partyHistory(party.id))
+        }
         bondId = url.searchParams.get('bondId') || ''
         check(bondId.length <= 128, 'Invalid bond ID.')
-        requireGrant(user.access, 'audit.read')
         if (bondId) checkBond(store, user.access, bondId)
         const bond = bondId && store.read('bond', bondId)
         store.audit(user, 'Viewed audit log', bond ? bond.number || bond.caseNumber : 'All records', {

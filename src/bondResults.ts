@@ -1,3 +1,4 @@
+import { invoiceEmails } from './partyDirectory.ts'
 import type { Bill } from './Finance'
 import type { Bond, Data } from './types'
 import { invoiceSettings } from './officeTypes.ts'
@@ -10,7 +11,8 @@ export function sampleResults(rows: Bond[], office: string) {
 
 function destination({ bond, recipient, invoice, balance }: Bill) {
   const other = bond.mailTo === 'Other'
-  const email = (other ? bond.otherRecipient : recipient?.email)?.trim().toLowerCase() || ''
+  const recipients = other ? [bond.otherRecipient?.trim().toLowerCase() || ''] : invoiceEmails(recipient)
+  const email = recipients.join(', ')
   const name = (other ? bond.otherRecipient : recipient?.name || recipient?.company) || 'Unassigned'
   // Match the invoice batch simulator's example-domain policy. Never infer an
   // address from an unrelated contact when the chosen billing party is absent.
@@ -21,8 +23,11 @@ function destination({ bond, recipient, invoice, balance }: Bill) {
   else if (bond.flags.includes('No invoice')) reason = 'Invoicing disabled'
   else if (!other && !recipient) reason = 'Missing recipient'
   else if (!other && recipient?.inactive) reason = 'Inactive recipient'
+  else if (!other && recipient?.invoiceMail && !recipient.invoiceEmail) reason = 'Mail only'
   else if (!email || !email.includes('@')) reason = 'Missing email'
-  else if (!/^[a-z0-9_+-]+(?:[.][a-z0-9_+-]+)*@example\.(com|net|org|invalid)$/i.test(email))
+  else if (
+    recipients.some((to) => !/^[a-z0-9_+-]+(?:[.][a-z0-9_+-]+)*@example\.(com|net|org|invalid)$/i.test(to))
+  )
     reason = 'Use a sample address'
 
   return { name, email, reason }

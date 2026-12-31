@@ -1,0 +1,140 @@
+.pm-formats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 7px;
+}
+.pm-formats .btn {
+  flex-direction: column;
+  padding: 10px 2px;
+  font-size: 12px;
+  gap: 5px;
+}
+.pm-formats .btn[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--tint);
+  color: var(--accent);
+}
+.pm-formats span {
+  height: 13px;
+  width: 21px;
+  border: 1.5px solid;
+  border-radius: 2px;
+}
+.pm-formats [data-format='number10'] {
+  width: 29px;
+}
+.pm-formats [data-format='nine'] {
+  width: 18px;
+}
+.pm-formats [data-format='plain'] {
+  width: 25px;
+  border-style: dashed;
+}
+.pm-stage {
+  padding: 17px;
+  background: var(--soft);
+  border-radius: 12px;
+  border: 1px solid var(--line);
+}
+.pm-preview,
+.pm-address {
+  color: #111;
+  background: white;
+  font-family: Arial, sans-serif;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pm-preview {
+  font-size: 14px;
+  display: grid;
+  align-content: safe center;
+  overflow: auto;
+  max-height: 20rem;
+  aspect-ratio: 9.5/4.125;
+  padding: 10% 6% 7% 25%;
+  border: 1px solid #d5dae3;
+  box-shadow: 0 3px 9px #0001;
+  border-radius: 3px;
+  user-select: text;
+}
+.pm-preview[data-format='six'] {
+  aspect-ratio: 9/6;
+}
+.pm-preview[data-format='nine'] {
+  aspect-ratio: 12/9;
+}
+.pm-preview[data-format='plain'] {
+  padding: 18px;
+  aspect-ratio: auto;
+  border: 1px dashed #a6b1bf;
+}
+.pm-measure {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+/* Both the hidden fit check and print output use the same physical sizes. */
+.pm-address {
+  font-size: 12pt;
+  display: grid;
+  align-content: safe center;
+  width: 6in;
+  height: 2.5in;
+}
+.pm-address[data-format='plain'] {
+  width: 4in;
+  height: 2in;
+  align-content: start;
+}
+.pm-address[data-format='six'] {
+  height: 3.5in;
+}
+.pm-address[data-format='nine'] {
+  width: 7in;
+  height: 5in;
+}
+@media (max-width: 440px) {
+  .pm-stage {
+    padding: 10px;
+  }
+  .pm-preview {
+    padding-inline: 14px;
+  }
+}
+@media print {
+  /* Named pages prevent envelope settings affecting reports and invoices. */
+  @page party-label {
+    size: auto;
+    margin: 0.5in;
+  }
+  @page party-number-ten {
+    size: 9.5in 4.125in;
+    margin: 0;
+  }
+  @page party-six {
+    size: 9in 6in;
+    margin: 0;
+  }
+  @page party-nine {
+    size: 12in 9in;
+    margin: 0;
+  }
+  .pm-sheet[data-format='plain'] {
+    page: party-label;
+  }
+  .pm-sheet[data-format='number10'] {
+    page: party-number-ten;
+    padding: 1in 0 0 2.75in;
+  }
+  .pm-sheet[data-format='six'] {
+    page: party-six;
+    padding: 1.5in 0 0 2.4in;
+  }
+  .pm-sheet[data-format='nine'] {
+    page: party-nine;
+    padding: 2.5in 0 0 3.5in;
+  }
+}

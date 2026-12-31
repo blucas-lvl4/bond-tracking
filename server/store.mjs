@@ -83,6 +83,10 @@ export class Store {
         WHEN OLD.kind IN ('entry','renewal') OR (OLD.kind = 'invoice' AND OLD.body->>'status' = 'Posted')
         BEGIN SELECT RAISE(ABORT, 'Posted items cannot be edited'); END;
     `)
+    if (this.demo)
+      this.db.exec(
+        "CREATE INDEX IF NOT EXISTS history_by_party ON audit(entityId,id) WHERE source='server' AND entity='party'",
+      )
     this.transaction(() => {
       if (this.db.prepare('PRAGMA user_version').get().user_version) return
       this.audit(
@@ -202,6 +206,13 @@ export class Store {
     return this.db
       .prepare(query)
       .all(...(bondId ? [bondId] : []))
+      .map((row) => ({ ...row, changes: JSON.parse(row.changes) }))
+  }
+
+  partyHistory(partyId) {
+    return this.db
+      .prepare("SELECT * FROM audit WHERE source='server' AND entity='party' AND entityId=? ORDER BY id DESC")
+      .all(partyId)
       .map((row) => ({ ...row, changes: JSON.parse(row.changes) }))
   }
 
