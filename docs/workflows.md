@@ -13,7 +13,18 @@ This implementation models the screens and options visible in the existing track
 | Billing | Drafts, posting, per-recipient batch review, summary and invoice printing, mock email, split receipts, CSV import, adjustments, returns, sample refunds, ledger selection and check tracking | Billing calendar, rate tables, discount calculations, bank format, short-pay rules, check controls and approval limits |
 | Reporting | [Searchable library, aging and collections, bond reports, exceptions, accounting summaries, commissions, surety payments, notice and check updates, print, CSV and simulated email](preview.md#reporting-walkthrough) | Compare calculations, exception criteria, recipients and layouts with approved examples |
 | Accounting | [Cash receipt allocation, CSV history, posting and bank date changes, reversal entries, line adjustments and individual return and refund checks](preview.md#accounting-walkthrough) | Bank CSV format and statuses, settlement rules, short-pay thresholds, reversal eligibility and required approvals |
-| Administration | [Users, court commissions, roles, permissions, access previews, offices, invoice settings and four code tables](administration.md). Maintenance lists include bond types, courts and sureties. | Approved commission and surety rate cards, access policies, Microsoft Entra sign-in, scheduled delivery and E-Wheel processing |
+| Administration | [Users, court commissions, roles, permissions, access previews, offices, invoice settings and four code tables](administration.md) | Access policies, Microsoft Entra sign-in, scheduled delivery and E-Wheel processing |
+| Maintenance | [Bond type defaults, probate packages, courts, surety rules, estimates, linked bonds and reversible archives](preview.md#maintenance-walkthrough) | Confirm label placement, court commission eligibility, lead times, discount tiers, rate units and rounding with Bond Services |
+
+## Maintenance assumptions
+
+The review covered the three directories and all five surety tabs in read-only mode. No source changes were submitted. The reviewed companies had no completed multi-year discount examples. The demo uses fictional rates and the following conventions until Bond Services confirms the calculations.
+
+- Choose a class and match the most specific rate card in this order — type and state, type alone, state alone, then the class default. Use the whole-dollar part of the amount for inclusive tier bounds. An empty credit score can only match a full 0–850 band. Gaps in a selected card leave the estimate unavailable. There is no credit lookup.
+- Apply the annual percentage to the full amount, multiply by years per term and number of terms, then deduct the exact term-count discount. A single term with no duration uses one year for this illustration. Round once to cents and apply the higher of the company and card minimums. Keep the type’s minimum earned premium separate for review.
+- The type-specific commission takes priority over the class rule, then the company default. Applying the estimate preserves the existing surety share when no rule or default matches. Staff need surety share access to apply estimates to a bond.
+- HCC access, the court commission flag and agency codes record settings. No carrier login, automatic commission payout or automatic renewal occurs. The generated sample application is a preview with no legal effect. Changes stay in the demo.
+- The server checks office scope and permissions, validates non-overlapping tiers, and blocks archiving or renaming linked entries. Archive and restore require reasons. The audit trail records a logo’s size and digest in place of its image data.
 
 ## Bond processing assumptions
 

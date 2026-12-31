@@ -1,0 +1,381 @@
+.mt-directory.panel {
+  padding: 0;
+  overflow: hidden;
+}
+.mt-actions,
+.mt-filters,
+.mt-record,
+.mt-status,
+.mt-related,
+.mt-count,
+.mt-check,
+.mt-tabs,
+.mt-tabs button,
+.mt-starter {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.mt-actions,
+.mt-filters,
+.mt-tabs,
+.mt-starter,
+.mt-groups {
+  flex-wrap: wrap;
+}
+.mt-directory .mt-groups {
+  gap: 0 27px;
+}
+.mt-groups button {
+  padding-block: 19px 16px;
+  white-space: nowrap;
+  flex: none;
+}
+.mt-groups button[aria-current] span,
+.mt-tabs button[aria-current] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.mt-filters {
+  padding: 17px 20px;
+  gap: 10px;
+}
+.mt-filters .bs-search {
+  width: auto;
+  flex: 2 1 295px;
+}
+.mt-filters :is(select, input) {
+  height: 39px;
+  font-size: 13px;
+}
+.mt-filters select {
+  width: auto;
+  min-width: 128px;
+  max-width: min(100%, 245px);
+}
+.mt-mobile-sort {
+  display: none;
+}
+.mt-directory th button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mt-directory th svg {
+  width: 13px;
+  height: 13px;
+  opacity: 0.6;
+}
+.mt-directory th[aria-sort] button,
+.mt-directory th button:hover,
+.mt-directory tr:hover .mt-record {
+  color: var(--accent);
+}
+.mt-directory td {
+  white-space: normal;
+  max-width: 250px;
+  overflow-wrap: anywhere;
+  color: var(--secondary);
+}
+.mt-directory td[data-title] {
+  min-width: 165px;
+  color: var(--text);
+}
+.mt-directory td[data-column='Contact'] {
+  min-width: 160px;
+}
+.mt-directory td small {
+  display: block;
+  color: var(--muted);
+  font-weight: 400;
+  margin-top: 3px;
+  font-size: 12px;
+}
+.mt-directory td:last-child {
+  width: 98px;
+}
+.mt-record {
+  font-size: 14px;
+  text-align: left;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.mt-record img {
+  width: 44px;
+  height: 32px;
+  background: white;
+  border-radius: 5px;
+  object-fit: contain;
+  padding: 2px;
+}
+.mt-count,
+.mt-code {
+  background: var(--soft);
+  color: var(--secondary);
+  border-radius: 7px;
+  padding: 5px 9px;
+  font-weight: 530;
+}
+.mt-code {
+  font-size: 12px;
+  display: inline-block;
+}
+.mt-count {
+  display: inline-flex;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--accent);
+  background: var(--tint);
+  min-width: 65px;
+}
+.mt-count:hover,
+.mt-related:hover {
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.mt-status {
+  gap: 6px;
+  color: var(--green);
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 540;
+}
+.mt-status[data-inactive='true'] {
+  color: var(--muted);
+}
+.mt-status::before {
+  content: '';
+  height: 6px;
+  width: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.mt-tabs {
+  gap: 5px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+  max-height: 27dvh;
+  overflow: auto;
+}
+.mt-tabs button {
+  padding: 7px 9px;
+  gap: 6px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+}
+.mt-tabs button:hover {
+  color: var(--accent);
+}
+.mt-tabs span {
+  display: inline-grid;
+  place-items: center;
+  background: var(--soft);
+  border-radius: 5px;
+  font-size: 11px;
+  min-width: 21px;
+  padding: 3px;
+}
+.mt-panel,
+.mt-notes {
+  overflow-wrap: anywhere;
+}
+.mt-notes,
+.mt-panel .bs-defs dd {
+  white-space: pre-wrap;
+}
+.mt-panel .bs-section + .bs-section {
+  margin-top: 20px;
+}
+.mt-logo {
+  display: block;
+  max-width: 100%;
+  max-height: 100px;
+  object-fit: contain;
+  background: white;
+  padding: 7px;
+  border-radius: 8px;
+}
+.mt-form[hidden] + * {
+  margin-top: 0;
+}
+.mt-check {
+  font-size: 13px;
+  min-height: 39px;
+  align-self: end;
+}
+.mt-check input {
+  accent-color: var(--accent);
+}
+.mt-panel .mt-upload {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+}
+.mt-panel .mt-upload input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.mt-panel .mt-upload:focus-within {
+  outline: 2px solid var(--accent);
+}
+.mt-related {
+  width: 100%;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 550;
+}
+.mt-related svg {
+  color: var(--accent);
+}
+.mt-starter {
+  gap: 12px;
+  padding: 15px;
+  border-radius: 11px;
+  background: var(--tint);
+  font-size: 13px;
+}
+.mt-starter > div {
+  flex: 1 1 220px;
+}
+.mt-starter svg {
+  color: var(--accent);
+}
+.mt-starter p {
+  margin-top: 3px;
+  color: var(--secondary);
+}
+.mt-foot .btn:first-child:not(.primary) {
+  margin-right: auto;
+}
+.mt-foot small {
+  max-width: 58%;
+}
+@media (max-width: 760px) {
+  .mt-directory .mt-groups {
+    padding-inline: 13px;
+    column-gap: 14px;
+  }
+  .mt-groups button {
+    font-size: 12px;
+    padding-block: 11px;
+  }
+  .mt-filters {
+    padding: 13px;
+    gap: 8px;
+  }
+  .mt-filters select {
+    flex: 1 1 105px;
+    min-width: 0;
+    font-size: 12px;
+  }
+  .mt-directory table,
+  .mt-directory tbody {
+    display: block;
+  }
+  .mt-directory thead {
+    display: none;
+  }
+  .mt-mobile-sort {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    padding: 6px 14px;
+    font-size: 12px;
+    color: var(--muted);
+    background: var(--soft);
+    border-top: 1px solid var(--line);
+  }
+  .mt-mobile-sort select {
+    height: 31px;
+    min-height: 31px;
+    color: var(--text);
+  }
+  .mt-directory tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 7px 12px;
+    padding: 15px;
+    border-top: 1px solid var(--line);
+    align-items: center;
+  }
+  .mt-directory td[data-column] {
+    grid-column: 1/-1;
+    width: auto;
+    border: none;
+    padding: 0;
+    max-width: none;
+    min-width: 0;
+    font-size: 12px;
+  }
+  .mt-directory td[data-title] {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .mt-directory td[data-column='Code'] {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .mt-directory td[data-column='Status'] {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .mt-directory td[data-column='Bonds'] {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
+  }
+  .mt-directory td[data-column='Bonds']::before {
+    content: 'Bonds';
+    margin-right: 6px;
+  }
+  .mt-directory
+    td:is(
+      [data-column='Default term'],
+      [data-column='Lead time'],
+      [data-column='Auto renew'],
+      [data-column='Rate cards'],
+      [data-column='Archived']
+    )::before {
+    content: attr(data-column) ' · ';
+    color: var(--muted);
+  }
+  .mt-directory td[data-empty='true']:not([data-title]) {
+    display: none;
+  }
+}
+@media (max-width: 530px) {
+  .mt-groups button svg {
+    display: none;
+  }
+  .mt-filters .bs-search {
+    flex-basis: 100%;
+  }
+  .mt-tabs {
+    padding: 8px;
+    gap: 2px;
+  }
+  .mt-tabs button {
+    font-size: 12px;
+    padding: 7px;
+  }
+  .mt-tabs span {
+    min-width: 17px;
+  }
+  .mt-foot small {
+    max-width: 100%;
+  }
+  .mt-panel .bs-grid .bs-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .mt-panel .bs-strip {
+    flex-wrap: wrap;
+  }
+}

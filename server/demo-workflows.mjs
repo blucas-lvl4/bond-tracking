@@ -111,14 +111,19 @@ export function sampleDetails(store, kind, row, input, old, { string, date }) {
     row.terms = terms
     row.discount = discount
     for (const [field, kind] of [
+      ['type', 'Bond type'],
       ['court', 'Court'],
       ['surety', 'Surety'],
     ]) {
-      if (!row[field] || row[field] === old?.[field]) continue
+      if (
+        !row[field] ||
+        (row[field] === old?.[field] && (field !== 'type' || row.category === old?.category))
+      )
+        continue
       check(
         !store.db
           .prepare(
-            "SELECT 1 FROM active_records WHERE kind='reference' AND body->>'kind'=? AND upper(body->>'name')=upper(?) AND body->>'inactive'=1",
+            "SELECT 1 FROM active_records WHERE kind='reference' AND body->>'kind'=? AND upper(body->>'name')=upper(?) AND (body->>'inactive'=1 OR body->>'archive' IS NOT NULL)",
           )
           .get(kind, row[field]),
         kind + ' is inactive.',
@@ -165,11 +170,6 @@ export function sampleDetails(store, kind, row, input, old, { string, date }) {
       )
     }
     partyDetails(row, input, old, string)
-  }
-  if (kind === 'reference' && row.kind !== 'Bond type') {
-    text('address phone fax email')
-    if (row.kind === 'Court') text('county courtType underwriter branch')
-    if (input.inactive === true) row.inactive = true
   }
 }
 

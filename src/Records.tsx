@@ -1,4 +1,5 @@
 import { matchesContact } from './partyDirectory'
+import { findBondType, sameName, kindFields } from './maintenanceData'
 import { canEditParty } from './common'
 import { bondStatuses } from './codeTables'
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
@@ -33,9 +34,19 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { classes, type Audit, type Bond, type Context, type Legacy, type Note, type Party } from './types'
+import {
+  classes,
+  type Audit,
+  type Bond,
+  type Context,
+  type Legacy,
+  type Note,
+  type Party,
+  type Reference,
+} from './types'
 import { Choices, Layer, Close, Section, Details, Empty, discard, useUnsaved } from './RecordUi'
 import { PartyEditor, PartyCard, PartyContact, emptyParty } from './PartyContact'
+import { SuretyEstimate } from './SuretyEstimate.tsx'
 import { CollectionFields } from './RecordFields'
 import type { DirectoryResults } from './Directory'
 import { accessHeaders, accountStatusFor, can, hasValue, mailTargets, officeNames } from './common'
@@ -247,6 +258,26 @@ function PartyPicker({
     </div>
   )
 }
+function BondTypeSummary({ reference: r }: { reference: Reference }) {
+  return (
+    <p className="se-type">
+      {[
+        r.principalLabel && 'Principal label · ' + r.principalLabel,
+        r.autoRenew === undefined
+          ? ''
+          : r.autoRenew
+            ? 'Auto-renew preference on'
+            : 'Auto-renew preference off',
+        'Lead time · ' + r.lead + (r.lead === 1 ? ' day' : ' days'),
+        r.minEarnedPremium != null ? 'Minimum earned premium ' + money(r.minEarnedPremium) : '',
+        r.inactive ? 'Inactive type retained on this bond' : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')}
+      {r.autoRenew && <small> Renewals still require confirmation.</small>}
+    </p>
+  )
+}
 function BondEditor({
   ctx,
   initial,
@@ -271,10 +302,19 @@ function BondEditor({
   const [cycle, nextCycle] = useState(0)
   const [base, resetBase] = useState(initial)
   const [filled, setFilled] = useState(false)
+  const [estimateRevision, refreshAmounts] = useState(0)
   const [newContact, setNewContact] = useState<LinkField | null>(null)
   const [busy, setBusy] = useState(false)
   const dirty = JSON.stringify(b) !== JSON.stringify(base)
   const refs = ctx.data.references
+  const demo = ctx.data.demo && !ctx.data.staging
+  const inactiveType =
+    demo && refs.find((r) => r.kind === 'Bond type' && r.inactive && sameName(r.name, b.type))
+  const blockedType = !!inactiveType && !(base.id && base.type === b.type && base.category === b.category)
+  const currentSurety =
+    demo &&
+    can(ctx.data, 'bonds.share') &&
+    refs.find((r) => r.kind === 'Surety' && !r.inactive && sameName(r.name, b.surety))
 
   const activeOffices = officeNames(ctx.data, true)
   const canIssue = can(ctx.data, 'bonds.issue')
@@ -299,6 +339,7 @@ function BondEditor({
         !row.legacy &&
         (!base.office || row.office === base.office) &&
         row.category === base.category &&
+        !refs.some((r) => r.inactive && sameName(r.name, row[kindFields[r.kind]])) &&
         row.amount > 0 &&
         row.premium > 0,
     )
@@ -329,8 +370,7 @@ function BondEditor({
       suretyPercent,
     } = starter
     const effective = today()
-    const years =
-      refs.find((r) => r.kind === 'Bond type' && r.category === category && r.name === type)?.term || 1
+    const years = findBondType(refs, starter)?.term || 1
     setBond({
       ...base,
       office,
@@ -359,7 +399,7 @@ function BondEditor({
   }
   async function save(e: FormEvent) {
     e.preventDefault()
-    if (busy || duplicateNumber) return
+    if (busy || duplicateNumber || blockedType) return
     setBusy(true)
     try {
       const { legacy: _source, ...fields } = b
@@ -371,6 +411,7 @@ function BondEditor({
           resetBase(blank)
           setBond(blank)
           setFilled(false)
+          refreshAmounts(0)
           nextCycle((n) => n + 1)
         } else onSaved(result)
       }
@@ -388,8 +429,14 @@ function BondEditor({
     }
     setBond(next)
   }
-  const types = refs.filter((r) => r.kind === 'Bond type' && r.category === b.category)
-  const term = types.find((r) => r.name === b.type)?.term
+  const types = refs.filter(
+    (r) =>
+      r.kind === 'Bond type' &&
+      r.category === b.category &&
+      (!r.inactive || !demo || (base.id && sameName(r.name, base.type) && r.category === base.category)),
+  )
+  const selectedType = findBondType(types, b)
+  const term = selectedType?.term
   const statusOptions = bondStatuses(ctx.data, base.status).filter(
     (s) => s !== 'Open' || base.status === 'Open' || (base.status !== 'Unissued' && canIssue),
   )
@@ -506,6 +553,7 @@ function BondEditor({
                     </option>
                   ))}
                 </datalist>
+                {blockedType && <small className="bs-error">Choose an active bond type.</small>}
               </label>
               {(
                 [
@@ -551,6 +599,7 @@ function BondEditor({
                 />
               </label>
             </div>
+            {demo && selectedType && <BondTypeSummary reference={selectedType} />}
             <datalist id={id + '-agents'}>
               {ctx.data.staffNames?.map((p) => (
                 <option key={p.code} value={p.name}>
@@ -687,7 +736,10 @@ function BondEditor({
                   ['suretyPercent', 'Surety (%)'],
                 ] as const
               ).map(([field, label]) => (
-                <label key={field + String(filled)} className="field">
+                <label
+                  key={field + String(filled) + (field === 'amount' ? '' : estimateRevision)}
+                  className="field"
+                >
                   {label}
                   <input
                     type="number"
@@ -696,7 +748,12 @@ function BondEditor({
                     max={field === 'suretyPercent' ? 100 : undefined}
                     readOnly={field === 'suretyPercent' && !!b.id && !can(ctx.data, 'bonds.share')}
                     step="0.01"
-                    defaultValue={b[field] || (b.legacy && hasValue(b, field) ? 0 : '')}
+                    defaultValue={
+                      b[field] ||
+                      ((b.legacy && hasValue(b, field)) || (estimateRevision > 0 && field !== 'amount')
+                        ? 0
+                        : '')
+                    }
                     placeholder={hasValue(b, field) ? '0.00' : 'Unknown'}
                     onChange={(e) => setBond({ ...b, [field]: Number(e.target.value) })}
                   />
@@ -720,9 +777,29 @@ function BondEditor({
                 />
               </label>
               {ctx.data.demo && !ctx.data.staging && (
-                <CollectionFields b={b} data={ctx.data} change={setBond} />
+                <CollectionFields key={estimateRevision} b={b} data={ctx.data} change={setBond} />
               )}
             </div>
+            {currentSurety && !blockedType && (
+              <details
+                className="se-review"
+                key={currentSurety.id}
+                onToggle={(e) => {
+                  if (e.currentTarget.open) void ctx.log('Opened surety estimate', currentSurety.id, b.id)
+                }}
+              >
+                <summary className="bs-link">Preview surety estimate</summary>
+                <SuretyEstimate
+                  ctx={ctx}
+                  surety={currentSurety}
+                  bond={b}
+                  apply={(next) => {
+                    setBond(next)
+                    refreshAmounts((n) => n + 1)
+                  }}
+                />
+              </details>
+            )}
           </Section>
           <Section title="Important dates" icon={<CalendarDays />}>
             <div className="bs-grid">
@@ -780,7 +857,7 @@ function BondEditor({
           </button>
           <button
             className="btn primary"
-            disabled={busy || !!duplicateNumber || (!dirty && !!b.id)}
+            disabled={busy || !!duplicateNumber || blockedType || (!dirty && !!b.id)}
             type="submit"
           >
             {busy ? 'Saving…' : b.id ? 'Save changes' : 'Create bond'}
@@ -789,7 +866,7 @@ function BondEditor({
             <button
               type="submit"
               value="another"
-              disabled={busy || !!duplicateNumber || !dirty}
+              disabled={busy || !!duplicateNumber || blockedType || !dirty}
               className="btn"
             >
               Save &amp; new
@@ -825,9 +902,8 @@ function Lifecycle({
 }) {
   const renew = b.status === 'Open'
   const noInvoice = b.flags.includes('No invoice')
-  const term =
-    ctx.data.references.find((r) => r.kind === 'Bond type' && r.name === b.type && r.category === b.category)
-      ?.term || 1
+  const selectedType = findBondType(ctx.data.references, b)
+  const term = selectedType?.term || 1
   const title = renew ? 'Renew bond' : 'Issue bond'
   const [busy, setBusy] = useState(false)
   const start = renew ? addYears(b.anniversary || today(), term * (b.terms || 1)) : today()
@@ -873,6 +949,7 @@ function Lifecycle({
               ],
             ]}
           />
+          {ctx.data.demo && !ctx.data.staging && selectedType && <BondTypeSummary reference={selectedType} />}
           {blocked ? (
             <div className="bs-info">
               Edit this record to add {!b.number ? 'a bond number' : 'a premium'} before continuing.

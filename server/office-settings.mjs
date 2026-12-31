@@ -38,7 +38,7 @@ function knownKeys(input, output) {
 
 // Only retain one small, non-interlaced PNG frame. Browser color and resolution metadata
 // may vary by platform and is unnecessary in the saved logo.
-function logoImage(value) {
+export function logoImage(value) {
   const prefix = 'data:image/png;base64,'
   const invalid = 'Choose a valid PNG logo up to 256 × 112 pixels.'
   check(typeof value === 'string' && value.startsWith(prefix) && value.length <= 65536, invalid)
@@ -90,7 +90,7 @@ function logoImage(value) {
   check(false, invalid)
 }
 
-function text(value = '', label, limit, multiline = false) {
+export function text(value = '', label, limit = 250, multiline = false) {
   const controls = multiline ? /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/ : /[\x00-\x1f\x7f]/
   check(
     typeof value === 'string' &&
@@ -142,7 +142,7 @@ function rules(list = [], payments, old, store) {
         const type = store.db
           .prepare(
             `SELECT 1 FROM active_records WHERE kind='reference' AND body->>'kind'='Bond type'
-           AND body->>'category'=? AND body->>'name'=? AND COALESCE(body->>'inactive',0)=0`,
+           AND body->>'category'=? AND body->>'name'=? AND body->>'archive' IS NULL AND COALESCE(body->>'inactive',0)=0`,
           )
           .get(category, row.type)
         check(type, 'Choose an active bond type in the selected class.')

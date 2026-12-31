@@ -1,3 +1,4 @@
+import { findBondType, locationText, sameName } from './maintenanceData.ts'
 import type { Bond, Data } from './types'
 
 export function sampleDocumentCount(bond: Bond): number {
@@ -36,6 +37,17 @@ const displayDate = (value: string) =>
     : 'Pending'
 
 type FormPage = { heading: string; rows: [string, string][]; note: string }
+// Filing details may span several cells in the two-column sample PDF.
+function filingRows([label, value]: [string, string]): FormPage['rows'] {
+  const rows: FormPage['rows'] = []
+  let rest = ascii(value).trim()
+  while (rest) {
+    const end = rest.length <= 33 ? rest.length : Math.max(0, rest.lastIndexOf(' ', 33)) || 33
+    rows.push([rows.length ? label + ' (cont.)' : label, rest.slice(0, end)])
+    rest = rest.slice(end).trimStart()
+  }
+  return rows
+}
 const navy = '#142c48'
 const blue = '#205fac'
 const slate = '#50647b'
@@ -86,6 +98,37 @@ function sheet(b: Bond, form: FormPage, author: string, date: string, index: num
 export function sampleDocuments(data: Data, b: Bond): SampleDocument[] {
   if (!data.demo || data.staging || b.legacy) return []
   const name = (id: string) => data.parties.find((p) => p.id === id)?.name || ''
+  const type = findBondType(data.references, b)
+  const surety = data.references.find((r) => r.kind === 'Surety' && sameName(r.name, b.surety))
+  const court = data.references.find((r) => r.kind === 'Court' && sameName(r.name, b.court))
+  const probate = b.category === 'Probate' ? type?.probate : undefined
+  const filing: FormPage[] = []
+  const lines: FormPage['rows'] = []
+  if (probate) {
+    const labels: FormPage['rows'] = [
+      ['Principal type', probate.principalType],
+      ['Obligee type', probate.obligeeType],
+      ['Obligee portion', probate.obligeePortion],
+      ['Estate', probate.estate],
+      ['Will status', probate.testate],
+      ['Conservator or guardian', probate.guardianship ? 'Yes' : ''],
+      ['Trust bond', probate.trust ? 'Yes' : ''],
+      ['Veterans Administration', probate.veterans ? 'Yes' : ''],
+    ]
+    lines.push(...labels.filter(([, v]) => v))
+  }
+  if (surety?.bondLine) lines.push(['Additional surety line', surety.bondLine])
+  if (court) {
+    const mail = locationText(court, true) || locationText(court)
+    if (mail) lines.push(['Court mailing address', mail])
+  }
+  const rows = lines.flatMap(filingRows)
+  for (let i = 0; i < rows.length; i += 8)
+    filing.push({
+      heading: 'Filing details',
+      rows: rows.slice(i, i + 8),
+      note: 'Current sample maintenance settings. Check full text in Maintenance before use.',
+    })
   const staff = b.agent || 'Bond desk'
   const reviewer = b.underwriter || staff
   const opened = b.issued || b.effective || b.updatedAt
@@ -141,19 +184,26 @@ export function sampleDocuments(data: Data, b: Bond): SampleDocument[] {
     )
   }
   result.push(
-    doc('Application', 'Bond application', staff, opened, {
-      heading: 'Bond application',
-      rows: [
-        ...parties,
-        ['Requested bond', b.type],
-        ['Class', b.category],
-        ['Requested amount', money.format(b.amount)],
-        ['Effective date', displayDate(b.effective)],
-        ['Attorney', name(b.attorney)],
-        ['Subagent', name(b.subagent)],
-      ],
-      note: 'Review the applicant, obligation and requested amount with the assigned underwriter.',
-    }),
+    doc(
+      'Application',
+      'Bond application',
+      staff,
+      opened,
+      {
+        heading: 'Bond application',
+        rows: [
+          ...parties,
+          ['Requested bond', b.type],
+          ['Class', b.category],
+          ['Requested amount', money.format(b.amount)],
+          ['Effective date', displayDate(b.effective)],
+          ['Attorney', name(b.attorney)],
+          ['Subagent', name(b.subagent)],
+        ],
+        note: 'Review the applicant, obligation and requested amount with the assigned underwriter.',
+      },
+      ...filing,
+    ),
   )
   result.push(
     doc('Underwriting', 'Underwriting review', reviewer, opened, {

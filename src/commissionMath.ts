@@ -1,6 +1,7 @@
 import type { Bond, CommissionRule, Party, Data, Invoice, Entry } from './types'
 import { estimateCommission, flatCommission } from './profileTypes.ts'
 import { entryLabel } from './ledgerLabels.ts'
+import { referenceKey } from './maintenanceData.ts'
 
 const calendar = new Intl.DateTimeFormat('en-US', {
   month: 'short',
@@ -216,12 +217,15 @@ export function buildCommissionReport(
       : ''
   const filters = filtersFor(name)
   const bonds = books.bonds.filter((b) => !b.legacy)
-  const courts = new Map(data.references.filter((r) => r.kind === 'Court').map((r) => [r.name, r]))
-  const county = (b: Bond) => courts.get(b.court)?.county?.trim() || counties.get(b.court) || 'Unknown'
+  const courts = new Map(
+    data.references.filter((r) => r.kind === 'Court').map((r) => [referenceKey(r.name), r]),
+  )
+  const county = (b: Bond) =>
+    courts.get(referenceKey(b.court))?.county?.trim() || counties.get(b.court) || 'Unknown'
   const owners = name === assigned ? courtAssignments(bonds) : undefined
   const writerFor = (b: Bond) => {
     if (!owners) return b.underwriter
-    const court = courts.get(b.court)
+    const court = courts.get(referenceKey(b.court))
     return (
       court?.underwriter?.trim() || (court && employees?.assignedTo(court.id)) || owners.get(b.court) || ''
     )
@@ -419,7 +423,7 @@ export function buildCommissionReport(
         continue
       }
       const rule = employees.find(name === sales ? b.agent : underwriter)
-      const courtId = courts.get(b.court)?.id
+      const courtId = courts.get(referenceKey(b.court))?.id
       const court = rule?.courts.find((row) => row.courtId === courtId)
       function addEvent(when: string, premium: number, renewal: boolean) {
         if (!inRange(when)) return

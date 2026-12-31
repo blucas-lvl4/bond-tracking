@@ -1,3 +1,4 @@
+import { archiveReference, referenceDetails } from './maintenance.mjs'
 import { activeBond, archiveBond, postWheel } from './bond-processing.mjs'
 import {
   activeParty,
@@ -147,8 +148,10 @@ function record(store, user, kind, input, options = {}) {
     options.config ?? (editableDemo(store, user) && kind !== 'note' ? readAdmin(store) : undefined)
   if (demoConfig) {
     if (kind === 'invoice' || kind === 'entry') attachLedger(demoConfig.codes, kind, row, input, old)
-    if (kind === 'reference' && row.kind === 'Court')
-      validateChoice(demoConfig.codes, 'court', row.courtType, old?.courtType)
+    if (kind === 'reference') {
+      referenceDetails(store, row, input, old, demoConfig, classes, nextVersion)
+      if (row.kind === 'Court') validateChoice(demoConfig.codes, 'court', row.courtType, old?.courtType)
+    }
     if (kind === 'party') validateChoice(demoConfig.codes, 'title', row.title, old?.title)
   }
   let label = (old ? 'Updated ' : 'Created ') + kind
@@ -498,6 +501,12 @@ export function perform(store, user, action, input) {
       return ''
     }
     requireWriter(user)
+    if (action === 'referencearchive') {
+      check(editableDemo(store, user), 'This action requires the editable demo.', 403)
+      return archiveReference(store, user, input, readAdmin(store), nextVersion)
+    }
+    if (action === 'reference' && store.demo)
+      check(editableDemo(store, user), 'This action requires the editable demo.', 403)
     if (action === 'partyarchive' || action === 'partymerge') {
       check(editableDemo(store, user), 'This action requires the editable demo.', 403)
       return action === 'partyarchive'

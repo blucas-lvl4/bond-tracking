@@ -1,3 +1,4 @@
+import { principalLabel } from './maintenanceData'
 import { delivery } from './partyDirectory'
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
@@ -56,6 +57,7 @@ const byLatest = (a: { date: string }, b: { date: string }) => b.date.localeComp
 const byDue = (a: Bill, b: Bill) => a.invoice.due.localeCompare(b.invoice.due)
 
 export type Bill = {
+  principalLabel?: string
   invoice: Invoice
   bond: Bond
   principal?: Party
@@ -94,6 +96,7 @@ export function useBooks({ data, office }: Context, bondId = '') {
         invoice,
         bond,
         principal: parties.get(bond.principal),
+        principalLabel: principalLabel(data, bond),
         recipient: parties.get(ids[bond.mailTo || 'Principal']),
         entries,
         balance,
@@ -356,7 +359,7 @@ function PaperInvoice({ bill, demo, office }: { bill: Bill; demo: boolean; offic
       <p>
         {bond.type} · Case {bond.caseNumber}
         <br />
-        Principal · {principal?.name}
+        {bill.principalLabel || 'Principal'} · {principal?.name}
         <br />
         {bond.surety}
       </p>
@@ -872,7 +875,7 @@ function InvoiceDetail({
             </button>
           </div>
           <div>
-            <small>Principal</small>
+            <small>{bill.principalLabel || 'Principal'}</small>
             {principal?.name || '—'}
           </div>
           <div>

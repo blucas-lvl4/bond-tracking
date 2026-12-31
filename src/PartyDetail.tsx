@@ -1,11 +1,11 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { RecordActivity } from './RecordActivity'
+import { useState, type FormEvent } from 'react'
 import {
   Archive,
   ArrowRightLeft,
   Building2,
   ChevronRight,
   ContactRound,
-  History,
   Mail,
   Merge,
   Pencil,
@@ -15,12 +15,12 @@ import {
   ShieldCheck,
   Users,
 } from 'lucide-react'
-import type { Audit, Context, Party } from './types'
-import { can, canEditParty, request } from './common'
+import type { Context, Party } from './types'
+import { can, canEditParty } from './common'
 import { delivery, firmName, matchesContact, type PartyIndex } from './partyDirectory'
 import { Close, Details, Empty, Layer, Section, discard, useUnsaved } from './RecordUi'
 import { emptyParty, PartyCard, PartyContact } from './PartyContact'
-import { PartyAssignments } from './PartyAssignments'
+import { LinkedBonds } from './LinkedBonds'
 import { PartyMailing } from './PartyMailing'
 
 type Change = 'merge' | 'transfer' | 'archive' | 'restore'
@@ -34,50 +34,6 @@ type DetailProps = {
   edit: (party: Party, fixed?: boolean) => void
 }
 const time = (iso: string) => new Date(iso).toLocaleString()
-const format = (s: unknown) =>
-  s == null || s === '' ? '—' : typeof s === 'object' ? JSON.stringify(s) : String(s)
-function Activity({ party }: { party: Party }) {
-  const [events, load] = useState<Audit[]>()
-  const [error, fail] = useState('')
-  useEffect(() => {
-    let current = true
-    request<Audit[]>('audit?partyId=' + encodeURIComponent(party.id))
-      .then((rows) => {
-        if (current) load(rows.filter((e) => e.entity === 'party' && e.entityId === party.id))
-      })
-      .catch((e) => {
-        if (current) fail(e.message)
-      })
-    return () => {
-      current = false
-    }
-  }, [party.id, party.updatedAt])
-  if (error) return <p className="bs-error">{error}</p>
-  if (!events) return <p>Loading changes…</p>
-  if (!events.length) return <Empty>No changes recorded for this party.</Empty>
-  return (
-    <Section title="Party history" icon={<History />}>
-      {events.map((e) => (
-        <details className="pt-event" key={e.id}>
-          <summary>
-            {e.action} · {e.actor}
-            <small>{time(e.at)}</small>
-          </summary>
-          <p>{e.target}</p>
-          {Object.entries(e.changes)
-            .filter(([k]) => !['id', 'updatedAt', 'createdByProfile'].includes(k))
-            .map(([k, [before, after]]) => (
-              <p key={k}>
-                <b>{k.replace(/[A-Z]/g, (c) => ' ' + c.toLowerCase())}</b> · {format(before)} →{' '}
-                {format(after)}
-              </p>
-            ))}
-        </details>
-      ))}
-    </Section>
-  )
-}
-
 function Review({
   party: p,
   ctx,
@@ -448,8 +404,8 @@ export function PartyDetail(props: DetailProps) {
             </Section>
           </>
         )}
-        {tab === 'Assigned bonds' && <PartyAssignments ctx={ctx} bonds={bonds} party={p} close={close} />}
-        {tab === 'History' && history && <Activity party={p} />}
+        {tab === 'Assigned bonds' && <LinkedBonds ctx={ctx} bonds={bonds} record={p} close={close} />}
+        {tab === 'History' && history && <RecordActivity entity="party" record={p} />}
       </div>
       {(editable || demo) && (
         <div className="bs-foot pt-footer">

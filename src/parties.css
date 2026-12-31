@@ -209,10 +209,19 @@
   cursor: pointer;
   font-weight: 550;
 }
-.pt-event p {
+.pt-event p,
+.pt-change {
   margin-top: 9px;
   line-height: 1.55;
   color: var(--secondary);
+  overflow-wrap: anywhere;
+}
+.pt-change ol {
+  padding-left: 20px;
+  margin: 0;
+}
+.pt-change small {
+  margin-top: 5px;
 }
 .pt-event b {
   text-transform: capitalize;

@@ -1,23 +1,25 @@
+import './parties.css'
 import { useMemo, useState } from 'react'
 import { ArrowUpRight, ChevronLeft, ChevronRight } from 'lucide-react'
 import { can, indexData } from './common'
 import { Choices, Empty } from './RecordUi'
-import type { Bond, Context, Party } from './types'
+import type { Bond, Context, Party, Reference } from './types'
 
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 const blank = { number: '', caseNumber: '', office: '', status: '', obligee: '' }
-export function PartyAssignments({
-  party,
+export function LinkedBonds({
+  record,
   ctx,
   bonds,
   close,
 }: {
-  party: Party
+  record: Party | Reference
   ctx: Context
   bonds: Bond[]
   close: () => void
 }) {
   const { data, office, log } = ctx
+  const kind = 'role' in record ? 'party' : record.kind.toLowerCase()
   const [f, set] = useState(blank)
   const [page, go] = useState(0)
   const { parties, balance } = useMemo(() => indexData(data), [data])
@@ -40,17 +42,17 @@ export function PartyAssignments({
     set({ ...f, [key]: value })
     go(0)
     if (key !== 'number' && key !== 'caseNumber')
-      void log('Filtered party bonds', party.id + ' · ' + key + ' · ' + (value || 'All'))
+      void log('Filtered ' + kind + ' bonds', record.id + ' · ' + key + ' · ' + (value || 'All'))
   }
   function report() {
-    void log('Searched party bonds', party.id + ' · ' + results.length + ' results')
+    void log('Searched ' + kind + ' bonds', record.id + ' · ' + results.length + ' results')
   }
   const size = 10
   const start = page * size
   const pages = Math.ceil(results.length / size)
   function next(n: number) {
     go(n)
-    void log('Viewed party bonds', party.id + ' · Page ' + (n + 1))
+    void log('Viewed ' + kind + ' bonds', record.id + ' · Page ' + (n + 1))
   }
   if (!bonds.length) return <Empty>No bonds assigned {office ? 'in ' + office : 'in this workspace'}.</Empty>
   return (
@@ -103,7 +105,7 @@ export function PartyAssignments({
           onClick={() => {
             set(blank)
             go(0)
-            void log('Cleared party bond filters', party.id)
+            void log('Cleared ' + kind + ' bond filters', record.id)
           }}
         >
           Reset filters
@@ -129,7 +131,7 @@ export function PartyAssignments({
             key={b.id}
             className="pt-bond"
             onClick={() => {
-              void log('Opened assigned bond', party.id, b.id)
+              void log('Opened assigned bond', record.id, b.id)
               close()
               ctx.openBond(b.id)
             }}
@@ -147,7 +149,8 @@ export function PartyAssignments({
             <span className="pt-summary">
               <span>
                 {billing ? 'Open amount · ' + dollars.format(balance.get(b.id) || 0) : ''}
-                {party.role === 'Subagent' &&
+                {'role' in record &&
+                  record.role === 'Subagent' &&
                   '   Commission · ' + (b.subagentCommission == null ? '—' : b.subagentCommission + '%')}
               </span>
               <ArrowUpRight size={16} />

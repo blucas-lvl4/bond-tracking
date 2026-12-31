@@ -1,9 +1,11 @@
 import { check } from './store.mjs'
 import { excludeArchived } from './bond-processing.mjs'
+import { visibleReferences } from './maintenance.mjs'
 import { readAdmin } from './admin.mjs'
 import catalog from '../src/permissions.json' with { type: 'json' }
 
 const partyFields = ['principal', 'obligee', 'attorney', 'paralegal', 'subagent']
+const referenceGrant = (record) => catalog.find((p) => p.referenceKind === String(record.kind).trim())?.id
 const partyGrant = (party) => catalog.find((p) => p.partyTypes?.includes(String(party.role).trim()))?.id
 const rights = new Map(
   Object.entries({
@@ -22,7 +24,6 @@ const rights = new Map(
     bulkarchive: 'billing.bulk',
     receiptupdate: 'billing.ledger',
     ledgerbatch: 'billing.ledger',
-    reference: 'maintenance.edit',
     adminuser: 'system.manage',
     adminrole: 'system.manage',
     adminoffice: 'admin.offices',
@@ -230,6 +231,12 @@ export function workspace(store, user) {
         return { name: u.name, code: u.employeeCode, newPercent, renewalPercent, commissionType, courts }
       })
   }
+  if (store.demo && !store.staging) {
+    const writable = editableDemo(store, user)
+    const manages = (r) =>
+      writable && (!access || (access.allOffices && access.permissions.includes(referenceGrant(r))))
+    visibleReferences(data, manages, writable && (!access || access.permissions.includes('bonds.share')))
+  }
   if (access) data.parties = scopedParties(data.parties, data.bonds, access)
   if (editableDemo(store, user)) {
     const archived = data.parties.filter(
@@ -312,10 +319,11 @@ export function grantAction(store, user, action, input) {
   if (action === 'party' || action === 'partyarchive') {
     if (action === 'party') requireGrant(a, partyGrant(input))
     if (input.id || action === 'partyarchive') requireGrant(a, partyGrant(store.read('party', input.id)))
-  } else if (action === 'reference') {
-    const permission = (record) => catalog.find((p) => p.referenceKind === String(record.kind).trim())?.id
-    requireGrant(a, permission(input))
-    if (input.id) requireGrant(a, permission(store.read(action, input.id)))
+  } else if (action === 'reference' || action === 'referencearchive') {
+    inScope(a.allOffices)
+    if (action === 'reference') requireGrant(a, referenceGrant(input))
+    if (input.id || action === 'referencearchive')
+      requireGrant(a, referenceGrant(store.read('reference', input.id)))
   } else if (action === 'admincode') {
     check(['court', 'status', 'title', 'ledger'].includes(input.record?.kind), 'Unknown code table.', 403)
     requireGrant(a, 'admin.' + input.record.kind)

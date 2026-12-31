@@ -1,9 +1,18 @@
+import { createHash } from 'node:crypto'
 import Database from 'better-sqlite3-multiple-ciphers'
 import { subkey } from './keys.mjs'
 import { createVault } from './vault.mjs'
 import { isDeepStrictEqual } from 'node:util'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+
+export const auditValue = (field, value) =>
+  field === 'logoImage' && value
+    ? {
+        bytes: Buffer.byteLength(value.split(',')[1], 'base64'),
+        sha256: createHash('sha256').update(value.split(',')[1], 'base64').digest('hex'),
+      }
+    : (value ?? null)
 
 const collections = {
   bond: 'bonds',
@@ -85,7 +94,7 @@ export class Store {
     `)
     if (this.demo)
       this.db.exec(
-        "CREATE INDEX IF NOT EXISTS history_by_party ON audit(entityId,id) WHERE source='server' AND entity='party'",
+        "CREATE INDEX IF NOT EXISTS history_by_directory ON audit(entity,entityId,id) WHERE source='server'",
       )
     this.transaction(() => {
       if (this.db.prepare('PRAGMA user_version').get().user_version) return
@@ -209,10 +218,10 @@ export class Store {
       .map((row) => ({ ...row, changes: JSON.parse(row.changes) }))
   }
 
-  partyHistory(partyId) {
+  directoryHistory(kind, id) {
     return this.db
-      .prepare("SELECT * FROM audit WHERE source='server' AND entity='party' AND entityId=? ORDER BY id DESC")
-      .all(partyId)
+      .prepare("SELECT * FROM audit WHERE source='server' AND entity=? AND entityId=? ORDER BY id DESC")
+      .all(kind, id)
       .map((row) => ({ ...row, changes: JSON.parse(row.changes) }))
   }
 
@@ -241,7 +250,7 @@ export class Store {
     const changes = {}
     for (const field of new Set([...Object.keys(old ?? {}), ...Object.keys(next)])) {
       if (!isDeepStrictEqual(old?.[field], next[field])) {
-        changes[field] = [old?.[field] ?? null, next[field] ?? null]
+        changes[field] = [auditValue(field, old?.[field]), auditValue(field, next[field])]
       }
     }
     try {

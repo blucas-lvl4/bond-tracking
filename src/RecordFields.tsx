@@ -1,6 +1,5 @@
-import { tableCodes } from './codeTables'
 import { can, accountStatusFor, accountStatuses } from './common'
-import type { Data, Bond, Reference } from './types'
+import type { Data, Bond } from './types'
 
 export function CollectionFields({ b, data, change }: { b: Bond; data: Data; change: (b: Bond) => void }) {
   return (
@@ -56,7 +55,8 @@ export function CollectionFields({ b, data, change }: { b: Bond; data: Data; cha
         />
       </label>
       <small className="bs-wide">
-        Enter the final premium after any discount. Terms and discount are for reference.
+        The premium is the final amount after discounts. Enter it manually or apply a surety estimate when
+        available.
       </small>
       <label className="field">
         Sample credit score
@@ -81,85 +81,6 @@ export function CollectionFields({ b, data, change }: { b: Bond; data: Data; cha
           onChange={(e) => change({ ...b, invoiceNote: e.target.value })}
         />
       </label>
-    </>
-  )
-}
-export function ReferenceFields({
-  r,
-  data,
-  change,
-}: {
-  r: Reference
-  data: Data
-  change: (next: Reference) => void
-}) {
-  return (
-    <>
-      <div className="bs-grid">
-        {(
-          [
-            ['courtType', 'Court type'],
-            ['branch', 'Branch'],
-            ['county', 'County'],
-            ['underwriter', 'Assigned underwriter'],
-            ['address', 'Address'],
-            ['phone', 'Phone'],
-            ['fax', 'Fax'],
-            ['email', 'Email'],
-          ] as const
-        )
-          .filter(
-            ([key]) => r.kind === 'Court' || !['courtType', 'county', 'branch', 'underwriter'].includes(key),
-          )
-          .map(([key, label]) => (
-            <label key={key} className={'field ' + (['address', 'email'].includes(key) ? 'bs-wide' : '')}>
-              {label}
-              <input
-                type={key === 'email' ? 'email' : 'text'}
-                value={r[key] || ''}
-                maxLength={250}
-                list={
-                  key === 'underwriter' ? 'court-writers' : key === 'courtType' ? 'admin-courts' : undefined
-                }
-                onChange={(e) => change({ ...r, [key]: e.target.value })}
-              />
-            </label>
-          ))}
-        <datalist id="admin-courts">
-          {tableCodes(data)
-            .filter((c) => c.kind === 'court' && c.active)
-            .map((c) => (
-              <option key={c.id} value={c.name}>
-                {c.code}
-              </option>
-            ))}
-        </datalist>
-        <datalist id="court-writers">
-          {[
-            ...new Set([
-              ...data.bonds.map((b) => b.underwriter).filter(Boolean),
-              ...(data.staffNames ?? []).filter((s) => s.underwriter).map((s) => s.name),
-            ]),
-          ]
-            .sort()
-            .map((w) => (
-              <option key={w}>{w}</option>
-            ))}
-        </datalist>
-        <label className="field">
-          Status
-          <select
-            value={r.inactive ? 'Inactive' : 'Active'}
-            onChange={(e) => change({ ...r, inactive: e.target.value === 'Inactive' })}
-          >
-            <option>Active</option>
-            <option>Inactive</option>
-          </select>
-        </label>
-      </div>
-      <small className="muted">
-        Inactive records stay on existing bonds and are excluded from new assignments.
-      </small>
     </>
   )
 }

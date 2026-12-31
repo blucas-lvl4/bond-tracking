@@ -182,7 +182,54 @@ export type Entry = {
   checkPercent?: number
   revision?: string
 }
+export type SuretyCommission = { category: string; type: string; percent: number }
+export type AgencyCode = { office: string; code: string }
+export type RateTier = { min: number; max: number; scoreMin: number; scoreMax: number; rate: number }
+export type RateCard = {
+  category: string
+  type: string
+  state: string
+  minimumPremium: number
+  tiers: RateTier[]
+}
+export type DiscountTier = { years: number; percent: number }
+export type MultiYearDiscount = { category: string; type: string; tiers: DiscountTier[] }
+export type ProbatePackage = {
+  principalType: string
+  obligeeType: string
+  obligeePortion: string
+  estate: string
+  testate: '' | 'Testate' | 'Intestate'
+  guardianship: boolean
+  trust: boolean
+  veterans: boolean
+}
 export type Reference = {
+  updatedAt?: string
+  archive?: { at: string; by: string; reason: string }
+  minEarnedPremium?: number | null
+  autoRenew?: boolean
+  principalLabel?: string
+  probate?: ProbatePackage
+  city?: string
+  state?: string
+  zip?: string
+  mailAddress?: string
+  mailCity?: string
+  mailState?: string
+  mailZip?: string
+  commission?: boolean
+  address2?: string
+  bondLine?: string
+  notes?: string
+  logoImage?: string
+  hccAccess?: boolean
+  defaultCommission?: number | null
+  minimumPremium?: number | null
+  commissions?: SuretyCommission[]
+  agencyCodes?: AgencyCode[]
+  rateCards?: RateCard[]
+  discounts?: MultiYearDiscount[]
   id: string
   kind: 'Bond type' | 'Surety' | 'Court'
   name: string
@@ -223,6 +270,7 @@ export type Audit = {
 }
 export type User = { id: string; name: string; role: string }
 export type Data = {
+  archivedReferences?: Reference[]
   archivedParties?: Party[]
   archivedBonds?: ArchivedBond[]
   codes?: AdminCode[]

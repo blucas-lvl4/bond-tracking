@@ -52,7 +52,7 @@ import {
   type Segment,
 } from './common'
 import { Dashboard } from './Dashboard'
-import { AuditLog, Dialog, Directory, Maintenance, useLogFilter, type DirectoryResults } from './Directory'
+import { AuditLog, Dialog, Directory, useLogFilter, type DirectoryResults } from './Directory'
 import { Finance } from './Finance'
 import { ArchivedBonds } from './BondArchive'
 import { availableReports } from './reportCatalog'
@@ -60,6 +60,7 @@ import { BondPanel } from './Records'
 import { SampleMigration } from './SampleMigration'
 import { Phone } from './Phone'
 
+const Maintenance = lazy(async () => ({ default: (await import('./Maintenance')).Maintenance }))
 const Parties = lazy(async () => ({ default: (await import('./Parties')).Parties }))
 const Imports = lazy(async () => ({ default: (await import('./Imports')).Imports }))
 const Reports = lazy(async () => ({ default: (await import('./Reports')).Reports }))
@@ -693,7 +694,11 @@ function App() {
             </Suspense>
           )}
           {page === 'Audit log' && <AuditLog {...ctx} accessHistory={!!history.state?.accessHistory} />}
-          {page === 'Maintenance' && <Maintenance {...ctx} />}
+          {page === 'Maintenance' && (
+            <Suspense fallback={<p>Loading maintenance…</p>}>
+              <Maintenance {...ctx} office="" />
+            </Suspense>
+          )}
           {data.demo && (
             <p className="demo-foot">
               <Database size={13} /> Demo workspace · Sample data only

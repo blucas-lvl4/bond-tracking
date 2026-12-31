@@ -55,6 +55,7 @@ const demoActions = new Set([
   'receiptupdate',
   'ledgerbatch',
   'reference',
+  'referencearchive',
 ])
 
 function json(res, status, body) {
@@ -240,17 +241,18 @@ export function app(primary, authenticate, dist = 'dist', editor) {
       }
       if (route === '/api/audit') {
         requireGrant(user.access, 'audit.read')
-        if (url.searchParams.has('partyId')) {
-          check(editableDemo(store, user), 'Party history requires the editable demo.', 403)
+        if (url.searchParams.has('partyId') || url.searchParams.has('referenceId')) {
+          check(editableDemo(store, user), 'Directory history requires the editable demo.', 403)
           requireGrant(user.access, 'system.manage')
-          const ids = url.searchParams.getAll('partyId')
+          const kind = url.searchParams.has('partyId') ? 'party' : 'reference'
+          const id = url.searchParams.get(kind + 'Id')
           check(
-            ids.length === 1 && !url.searchParams.has('bondId') && /^[a-z0-9_-]{1,128}$/i.test(ids[0]),
-            'Specify one valid party ID without a bond ID.',
+            url.searchParams.size === 1 && /^[a-z0-9_-]{1,128}$/i.test(id),
+            'Specify one valid directory ID without any other filters.',
           )
-          const party = store.read('party', ids[0])
-          store.audit(user, 'Viewed party history', party.name + ' (' + party.id + ')')
-          return json(res, 200, store.partyHistory(party.id))
+          const item = store.read(kind, id)
+          store.audit(user, 'Viewed ' + kind + ' history', item.name + ' (' + item.id + ')')
+          return json(res, 200, store.directoryHistory(kind, item.id))
         }
         bondId = url.searchParams.get('bondId') || ''
         check(bondId.length <= 128, 'Invalid bond ID.')
@@ -259,7 +261,16 @@ export function app(primary, authenticate, dist = 'dist', editor) {
         store.audit(user, 'Viewed audit log', bond ? bond.number || bond.caseNumber : 'All records', {
           bondId,
         })
-        return json(res, 200, profileHistory(store, user.access, bondId))
+        const history = profileHistory(store, user.access, bondId)
+        // An unbound viewer can read general sample events but has no access
+        // to maintenance-only agency details or rates through their diffs.
+        return json(
+          res,
+          200,
+          store.demo && !editableDemo(store, user)
+            ? history.filter((e) => e.entity !== 'reference')
+            : history,
+        )
       }
       const match = route.match(documentPath)
       if (match) {

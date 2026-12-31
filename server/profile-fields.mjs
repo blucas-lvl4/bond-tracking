@@ -63,7 +63,7 @@ function percent(value = null) {
 function activeReference(store, id, kind) {
   const found = store?.db
     .prepare(
-      "SELECT 1 FROM active_records WHERE kind='reference' AND id=? AND body->>'kind'=? AND COALESCE(body->>'inactive',0)=0",
+      "SELECT 1 FROM active_records WHERE kind='reference' AND id=? AND body->>'kind'=? AND body->>'archive' IS NULL AND COALESCE(body->>'inactive',0)=0",
     )
     .get(id, kind)
   check(found, 'Choose an active ' + kind.toLowerCase() + '.')

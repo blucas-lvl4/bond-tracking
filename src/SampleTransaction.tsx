@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { CalendarClock, ChevronDown, ReceiptText, RotateCcw } from 'lucide-react'
 import { date, iso } from './common'
+import { findBondType } from './maintenanceData'
 import type { Bond, Context } from './types'
 import './sample-transaction.css'
 
@@ -39,10 +40,7 @@ function Calculation({ ctx, bond }: Props) {
   const [expanded, setExpanded] = useState(false)
   const renew = bond.status === 'Open'
   const noInvoice = bond.flags.includes('No invoice')
-  const term =
-    ctx.data.references.find(
-      (r) => r.kind === 'Bond type' && r.category === bond.category && r.name === bond.type,
-    )?.term || 1
+  const term = (findBondType(ctx.data.references, bond)?.term || 1) * (bond.terms || 1)
   const initial = renew ? nextAnniversary(bond.anniversary || iso(), term) : iso()
   const [when, setWhen] = useState(initial)
   const [input, setInput] = useState(String(bond.premium))

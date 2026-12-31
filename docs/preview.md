@@ -14,6 +14,20 @@ See [System administration](administration.md) to manage sample profiles, roles,
 4. Choose **Issue bond**, review the date and draft amount, and confirm. Choose **Renew bond** to extend the anniversary. The ledger shows separate draft invoices unless invoicing is disabled. Post a draft in Invoices and record a sample receipt in Accounting to change the internal balance. The separate QuickBooks simulation only updates its own tab's simulated balances.
 5. Check **History**, refresh and reopen the bond. All saved records, attachments and server audit events persist across sessions. See the walkthrough below for the read-only projections and other simulations.
 
+## Maintenance walkthrough
+
+Open **Maintenance** in the editable demo. These shared settings apply across offices. Users with a sample profile need all-office access and the matching Maintenance permission to edit each directory. Use only fictional entries and logos.
+
+1. Search **Bond types** by code, description or invoice label. Select a bond count to browse the linked records. Open a probate type and choose **Edit bond type**. Set the default term, lead time, auto-renew flag, minimum earned premium and invoice principal label. In the probate package, enter sample principal, obligee and estate text, will status and any applicable flags. Assigned bond type codes stay fixed.
+2. Open **Renewals → By type lead time** to include overdue open bonds and those now inside the configured lead time. **Auto renew due** narrows this list to types marked for automatic renewal. These queues require a matching bond type. Staff still confirm each renewal. The dashboard keeps its standard 30-day window.
+3. In **Courts**, enter a fictional court type, branch, county, underwriter, commission flag and contact details. Choose **Copy physical** to start a mailing address. For a bond with matching settings, check the generated **Bond application** in Files for the current probate details, court mailing address and additional surety line. Saved copies keep their original content.
+4. Open **Surety companies** and pick a company without pricing rules. Select **Load example** to preview two fictional probate tiers, a 70% share and discounts for two and three terms. Open **Estimate**, use $50,000 and one one-year term, and check the $600 result before any company minimum. **Cancel** discards the draft. **Save surety** makes the rules available to other editors.
+5. Use **Edit surety** to manage general details, logo, commissions, rate cards, agency codes by office and multi-year discounts. Save the individual rule into the draft, then save the surety. A change in another session requires refreshing before saving again.
+6. Edit a matching sample bond and open **Preview surety estimate**. Choose a rate card state if needed. **Apply estimate** copies the premium, discount and any matched surety share to the draft. Check the figures before saving the bond. Changing a rate card never reprices existing bonds automatically.
+7. **Archive** an unused entry with a reason, then find it in **Archived** and use **Restore**. The server checks archived bonds and other dependencies too. For linked records, **Inactive** keeps the existing relationships and prevents new assignments. Authorized administrators can open **History** to see who changed a record, when and what changed.
+
+See [Maintenance assumptions](workflows.md#maintenance-assumptions) for the sample formulas and the limits of the read-only review.
+
 ## Bond parties walkthrough
 
 The preview uses fictional contacts. Imported bonds and scanned files stay in [local staging](staging.md). A demo search with no results explains this separation.

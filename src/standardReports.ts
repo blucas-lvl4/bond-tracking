@@ -3,6 +3,7 @@ import type { Bond, Data, Entry, Party } from './types'
 import { agingAt, agingGrouper, agingSummary, ageIndex, ageLabels } from './aging.ts'
 import { counties, renewalHistory, usd } from './commissionMath.ts'
 import { entryLabel } from './ledgerLabels.ts'
+import { sameName } from './maintenanceData.ts'
 
 export const reportTypes = {
   Aging: 'Due',
@@ -70,7 +71,7 @@ const inPeriod = (from: string, to: string) => (value: string) =>
 
 export function countyFor(b: Bond, references: Data['references']) {
   return (
-    references.find((r) => r.kind === 'Court' && r.name === b.court)?.county?.trim() ||
+    references.find((r) => r.kind === 'Court' && sameName(r.name, b.court))?.county?.trim() ||
     counties.get(b.court) ||
     'Unknown'
   )

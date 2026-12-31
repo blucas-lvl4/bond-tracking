@@ -1,18 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import catalog from '../src/permissions.json' with { type: 'json' }
 import { defaultCodes, validateCode } from './code-tables.mjs'
 import { officeSettings } from './office-settings.mjs'
 import { profileSettings } from './profile-fields.mjs'
-import { check } from './store.mjs'
+import { auditValue, check } from './store.mjs'
 
-const auditValue = (field, value) =>
-  field === 'logoImage' && value
-    ? {
-        bytes: Buffer.byteLength(value.split(',')[1], 'base64'),
-        sha256: createHash('sha256').update(value.split(',')[1], 'base64').digest('hex'),
-      }
-    : (value ?? null)
 const grants = catalog.map(({ id }) => id)
 const actions = { adminuser: 'users', adminrole: 'roles', adminoffice: 'offices', admincode: 'codes' }
 
@@ -302,6 +295,13 @@ function office(store, { users, offices }, old, row, input) {
       .prepare("SELECT 1 FROM records WHERE kind='bond' AND body->>'office'=?")
       .get(old.name)
     check(!linked, 'An office with existing bonds cannot be renamed.', 409)
+    const code = store.db
+      .prepare(
+        `SELECT 1 FROM records r,json_each(r.body,'$.agencyCodes') c
+        WHERE r.kind='reference' AND r.body->>'kind'='Surety' AND c.value->>'office'=?`,
+      )
+      .get(old.name)
+    check(!code, 'Remove the associated surety agency code before renaming the office.', 409)
   }
   if (!row.active) {
     check(

@@ -5,13 +5,13 @@ import {
   ChevronRight,
   Download,
   ListFilter,
-  Pencil,
   Plus,
   RefreshCw,
   Search,
   X,
 } from 'lucide-react'
-import { classes, roles, type Audit, type Bond, type Context, type Data, type Reference } from './types'
+import { classes, roles, type Audit, type Bond, type Context, type Data } from './types'
+import { inRenewalPeriod, type RenewalPeriod } from './maintenanceData'
 import {
   accountStatusFor,
   accountStatuses,
@@ -38,7 +38,6 @@ import {
   searchMatcher,
   type Filters,
 } from './demoSearch'
-import { ReferenceFields } from './RecordFields'
 import { BondResultActions } from './BondResults.tsx'
 import permissions from './permissions.json'
 import { bondStatuses } from './codeTables'
@@ -265,7 +264,16 @@ export function Directory(props: DirectoryProps) {
     [page, setPage] = useState(0)
   const [sort, order] = useState<keyof Bond>(renewals ? 'anniversary' : 'updatedAt'),
     [dir, setDir] = useState(renewals ? 1 : -1)
-  const [term, changeTerm] = useState<number>(renewalWindow(data))
+  const [term, changeTerm] = useState<RenewalPeriod>(renewalWindow(data))
+  const periods: [RenewalPeriod, string][] = [
+    [-1, 'Overdue'],
+    [7, 'Next 7 days'],
+    [30, 'Next 30 days'],
+    [60, 'Next 60 days'],
+    [90, 'Next 90 days'],
+    [Infinity, 'All upcoming'],
+  ]
+  if (search) periods.push(['lead', 'By type lead time'], ['automatic', 'Auto renew due'])
   const update = (field: string, v: string) => {
     if (field === 'office') changeOffice(v)
     else set({ ...filter, [field]: v })
@@ -313,9 +321,7 @@ export function Directory(props: DirectoryProps) {
       if (segment && !segment.test(b)) return false
       if (
         renewals &&
-        (!active(b) ||
-          !b.anniversary ||
-          (term === -1 ? daysLeft(b.anniversary) >= 0 : daysLeft(b.anniversary) > term))
+        (!active(b) || !b.anniversary || !inRenewalPeriod(term, daysLeft(b.anniversary), data.references, b))
       )
         return false
       const bal = index.balance.get(b.id) ?? (b.legacy ? undefined : 0)
@@ -485,19 +491,13 @@ export function Directory(props: DirectoryProps) {
       <div className="panel directory">
         {renewals && (
           <div className="list-tools windows">
-            {[
-              [-1, 'Overdue'],
-              [7, 'Next 7 days'],
-              [30, 'Next 30 days'],
-              [60, 'Next 60 days'],
-              [90, 'Next 90 days'],
-              [Infinity, 'All upcoming'],
-            ].map(([n, title]) => (
+            {periods.map(([n, title]) => (
               <button
                 className={n === term ? 'chosen' : ''}
+                aria-pressed={n === term}
                 key={title}
                 onClick={() => {
-                  changeTerm(+n)
+                  changeTerm(n)
                   setPage(0)
                   log('Renewal window', String(title))
                 }}
@@ -505,6 +505,12 @@ export function Directory(props: DirectoryProps) {
                 {title}
               </button>
             ))}
+            {typeof term === 'string' && (
+              <small className="muted">
+                {term === 'automatic' ? 'Only types flagged for auto renewal. ' : ''}
+                Includes overdue bonds and those within their type’s lead time. Confirm each renewal manually.
+              </small>
+            )}
           </div>
         )}
         <div className="list-tools">
@@ -1118,222 +1124,6 @@ function AuditEvents({ openBond, log, data, accessHistory }: AuditContext) {
               </button>
             </div>
           )}
-        </Dialog>
-      )}
-    </>
-  )
-}
-export function Maintenance({ data, save, log }: Context) {
-  const [kind, choose] = useState<Reference['kind']>('Bond type'),
-    [edit, set] = useState<Reference | null>(null),
-    [query, search] = useState('')
-  const canEdit = can(data, permissions.find((p) => p.referenceKind === kind)!.id)
-  const field = { 'Bond type': 'type', Court: 'court', Surety: 'surety' }[kind] as keyof Bond
-  const records = data.references
-    .filter(
-      (r) =>
-        r.kind === kind &&
-        [r.code, r.name, r.category, r.address, r.email, r.phone, r.fax, r.county, r.courtType, r.underwriter]
-          .join(' ')
-          .toLowerCase()
-          .includes(query.toLowerCase()),
-    )
-    .sort((a, b) => a.name.localeCompare(b.name))
-  useLogFilter(log, 'Searched ' + kind, query)
-  return (
-    <>
-      <div className="page-head">
-        <div>
-          <h1>Maintenance</h1>
-          <p className="muted">
-            {canEdit ? 'Manage reference data for all offices' : 'Reference data for all offices'}
-          </p>
-        </div>
-        {canEdit && (
-          <button
-            className="btn primary"
-            onClick={() =>
-              set({
-                kind,
-                id: '',
-                name: '',
-                code: '',
-                category: kind === 'Bond type' ? classes[0] : '',
-                lead: 30,
-                term: 1,
-              })
-            }
-          >
-            <Plus />
-            New {kind.toLowerCase()}
-          </button>
-        )}
-      </div>
-      <section className="panel directory">
-        <div className="list-tools windows">
-          {(['Bond type', 'Court', 'Surety'] as const).map((v, i) => (
-            <button
-              className={kind === v ? 'chosen' : ''}
-              key={v}
-              onClick={() => {
-                choose(v)
-                search('')
-                log('Viewed reference data', v)
-              }}
-            >
-              {['Bond types', 'Courts', 'Sureties'][i]}
-            </button>
-          ))}
-        </div>
-        <div className="list-tools">
-          <label className="search-box">
-            <Search />
-            <input
-              type="search"
-              value={query}
-              placeholder="Search by name or code"
-              onChange={(e) => search(e.target.value)}
-            />
-          </label>
-        </div>
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Code</th>
-                <th>Description</th>
-                {kind === 'Bond type' && (
-                  <>
-                    <th>Class</th>
-                    <th>Term</th>
-                    <th>Lead time</th>
-                  </>
-                )}
-                {data.demo && kind !== 'Bond type' && (
-                  <>
-                    {kind === 'Court' && <th>County / assignment</th>}
-                    <th>Contact</th>
-                    <th>Status</th>
-                  </>
-                )}
-                <th>Linked bonds</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {records.map((r) => (
-                <tr key={r.id}>
-                  <td>{r.code}</td>
-                  <td>{r.name}</td>
-                  {kind === 'Bond type' && (
-                    <>
-                      <td>{r.category}</td>
-                      <td>{r.term} yr</td>
-                      <td>{r.lead} days</td>
-                    </>
-                  )}
-                  {data.demo && kind !== 'Bond type' && (
-                    <>
-                      {kind === 'Court' && (
-                        <td>{[r.courtType, r.county, r.underwriter].filter(Boolean).join(' · ') || '—'}</td>
-                      )}
-                      <td>
-                        {[r.address, r.phone, r.email, r.fax && 'Fax ' + r.fax].filter(Boolean).join(' · ') ||
-                          '—'}
-                      </td>
-                      <td>{r.inactive ? 'Inactive' : 'Active'}</td>
-                    </>
-                  )}
-                  <td>{data.bonds.filter((b) => b[field] === r.name).length}</td>
-                  <td>
-                    {canEdit && (
-                      <button
-                        className="icon-btn"
-                        aria-label={'Edit ' + r.name}
-                        onClick={() => {
-                          set(r)
-                          log('Opened ' + kind, r.name)
-                        }}
-                      >
-                        <Pencil />
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {!records.length && <p className="empty">No {kind.toLowerCase()} records found.</p>}
-      </section>
-      {canEdit && edit && (
-        <Dialog title={(edit.id ? 'Edit ' : 'New ') + kind.toLowerCase()} close={() => set(null)}>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault()
-              if (await save('reference', edit, 'Saved ' + kind.toLowerCase())) set(null)
-            }}
-          >
-            <div className="dialog-body form-stack">
-              <label className="field">
-                Name
-                <input
-                  required
-                  autoFocus
-                  value={edit.name}
-                  onChange={(e) => set({ ...edit, name: e.target.value })}
-                />
-              </label>
-              <label className="field">
-                Code
-                <input required value={edit.code} onChange={(e) => set({ ...edit, code: e.target.value })} />
-              </label>
-              {data.demo && !data.staging && kind !== 'Bond type' && (
-                <ReferenceFields r={edit} change={set} data={data} />
-              )}
-              {kind === 'Bond type' && (
-                <>
-                  <label className="field">
-                    Class
-                    <select
-                      value={edit.category}
-                      onChange={(e) => set({ ...edit, category: e.target.value })}
-                    >
-                      {classes.map((c) => (
-                        <option key={c}>{c}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="field">
-                    Default term in years
-                    <input
-                      type="number"
-                      min={0}
-                      required
-                      value={edit.term}
-                      onChange={(e) => set({ ...edit, term: +e.target.value })}
-                    />
-                  </label>
-                  <label className="field">
-                    Lead time in days
-                    <input
-                      type="number"
-                      min={0}
-                      required
-                      value={edit.lead}
-                      onChange={(e) => set({ ...edit, lead: +e.target.value })}
-                    />
-                  </label>
-                </>
-              )}
-            </div>
-            <footer className="dialog-foot">
-              <button type="button" className="btn" onClick={() => set(null)}>
-                Cancel
-              </button>
-              <button className="btn primary">Save</button>
-            </footer>
-          </form>
         </Dialog>
       )}
     </>

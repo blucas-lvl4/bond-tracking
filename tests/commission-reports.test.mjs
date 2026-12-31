@@ -107,6 +107,11 @@ test('sales use inclusive issue dates, court counties and per-line rounding befo
 })
 
 test('assigned courts prefer the reference, then break sample ties before applying date filters', () => {
+  const mixedCase = { demo: true, references: [{ ...sample.references[0], name: ' DEMO COURT ' }] }
+  assert.equal(
+    report(names.assigned, { underwriter: 'Jan', county: 'Example' }, '', '', mixedCase).rows.length,
+    2,
+  )
   assert.equal(report(names.writer, { underwriter: 'Jo' }).rows.length, 1)
   assert.equal(report(names.assigned, { underwriter: 'Jo' }).rows.length, 0)
   assert.equal(report(names.assigned, { underwriter: 'Jan' }).rows.length, 2)
