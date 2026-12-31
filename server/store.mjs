@@ -191,7 +191,7 @@ export class Store {
       SELECT a.id,a.actor,a.action,a.at,a.bondId,a.source
       FROM audit a JOIN active_records r ON r.id=a.bondId AND r.kind='bond'
       WHERE a.source IN ('server','sample') AND a.action NOT LIKE 'Viewed %'
-        AND (?='' OR r.body->>'office'=?)
+        AND r.body->>'archive' IS NULL AND (?='' OR r.body->>'office'=?)
       ORDER BY a.id DESC LIMIT 6`,
       )
       .all(office, office)

@@ -56,7 +56,13 @@ import { SampleFiles } from './SampleFiles'
 import { downloadDocument, StaffScans, useStaffUploads } from './StaffScans'
 import { SampleTransaction } from './SampleTransaction'
 import { sampleDocumentCount } from './sampleDocuments'
+import { DraftForm, Modal } from './Finance'
+import { ArchiveReview } from './BondArchive'
+import { ReportEmail } from './ReportActions'
+import { EWheel } from './EWheel'
+import { premiumInvoices, wheelCodes } from './wheelRules'
 import './records.css'
+import './bond-processing.css'
 
 const links = [
   ['principal', 'Principal'],
@@ -939,6 +945,13 @@ function BondEditor({
   onSaved: (id: string) => void
 }) {
   const [b, setBond] = useState(initial)
+  const duplicateNumber =
+    ctx.data.demo &&
+    !ctx.data.staging &&
+    b.number.trim() &&
+    [...ctx.data.bonds, ...(ctx.data.archivedBonds || [])].some(
+      (other) => other.id !== b.id && other.number.trim().toUpperCase() === b.number.trim().toUpperCase(),
+    )
   const [cycle, nextCycle] = useState(0)
   const [base, resetBase] = useState(initial)
   const [filled, setFilled] = useState(false)
@@ -978,6 +991,7 @@ function BondEditor({
     const codes = new Set(
       ctx.data.bonds
         .flatMap((row) => [row.number, row.caseNumber, row.dayFile])
+        .concat((ctx.data.archivedBonds || []).flatMap((row) => [row.number, row.caseNumber]))
         .map((code) => code.toUpperCase()),
     )
     let n = 1001
@@ -1029,7 +1043,7 @@ function BondEditor({
   }
   async function save(e: FormEvent) {
     e.preventDefault()
-    if (busy) return
+    if (busy || duplicateNumber) return
     setBusy(true)
     try {
       const { legacy: _source, ...fields } = b
@@ -1105,7 +1119,13 @@ function BondEditor({
                   maxLength={80}
                   onChange={(e) => setBond({ ...b, number: e.target.value })}
                   placeholder="Assign before issue"
+                  aria-invalid={!!duplicateNumber}
                 />
+                {duplicateNumber && (
+                  <small className="bp-duplicate" role="alert">
+                    That number is already assigned or reserved by an archived bond.
+                  </small>
+                )}
               </label>
               <label className="field">
                 Case number *
@@ -1232,13 +1252,29 @@ function BondEditor({
                       setBond({
                         ...b,
                         flags: e.target.checked ? [...b.flags, f] : b.flags.filter((x) => x !== f),
+                        ...(f === 'No credit' && e.target.checked && { creditScore: '' }),
                       })
                     }
                   />{' '}
-                  {f}
+                  {f === 'NNP' ? 'NNP · Notice of non-payment' : f}
                 </label>
               ))}
             </div>
+            {ctx.data.demo && !ctx.data.staging && (
+              <details className="bp-more" open={!!base.additionalInfo}>
+                <summary className="bs-link">Additional bond information</summary>
+                <label className="field">
+                  Processing instructions
+                  <textarea
+                    rows={3}
+                    value={b.additionalInfo || ''}
+                    maxLength={2000}
+                    placeholder="Filing requirements, delivery instructions or other sample details"
+                    onChange={(e) => setBond({ ...b, additionalInfo: e.target.value })}
+                  />
+                </label>
+              </details>
+            )}
           </Section>
           <Section title="Bond parties" icon={<Users />}>
             <div className="bs-grid">
@@ -1396,11 +1432,20 @@ function BondEditor({
           <button type="button" className="btn" onClick={cancel}>
             Cancel
           </button>
-          <button className="btn primary" disabled={busy || (!dirty && !!b.id)} type="submit">
+          <button
+            className="btn primary"
+            disabled={busy || !!duplicateNumber || (!dirty && !!b.id)}
+            type="submit"
+          >
             {busy ? 'Saving…' : b.id ? 'Save changes' : 'Create bond'}
           </button>
           {ctx.data.demo && !ctx.data.staging && activeOffices.length > 0 && (
-            <button type="submit" value="another" disabled={busy || !dirty} className="btn">
+            <button
+              type="submit"
+              value="another"
+              disabled={busy || !!duplicateNumber || !dirty}
+              className="btn"
+            >
               Save &amp; new
             </button>
           )}
@@ -1538,6 +1583,9 @@ function Lifecycle({
   )
 }
 
+function expectedNote({ pinned, text, tag }: Note) {
+  return { pinned, text, tag }
+}
 function NoteEditor({ ctx, initial, close }: { ctx: Context; initial: Note; close: () => void }) {
   const [note, setNote] = useState(initial)
   const [busy, setBusy] = useState(false)
@@ -1552,7 +1600,11 @@ function NoteEditor({ ctx, initial, close }: { ctx: Context; initial: Note; clos
     if (busy) return
     setBusy(true)
     try {
-      const id = await ctx.save('note', note, initial.id ? 'Note updated' : 'Note added')
+      const id = await ctx.save(
+        'note',
+        initial.id ? { ...note, expected: expectedNote(initial) } : note,
+        initial.id ? 'Note updated' : 'Note added',
+      )
       if (id) close()
     } finally {
       setBusy(false)
@@ -2002,6 +2054,9 @@ export function BondPanel(props: PanelProps) {
                 ...bond,
                 office: newBondOffice(props, bond.office),
                 legacy: undefined,
+                creditScore: '',
+                additionalInfo: '',
+                flags: bond.flags.filter((value) => !['NNP', 'No credit', 'In claim'].includes(value)),
                 id: '',
                 updatedAt: '',
                 status: 'Unissued',
@@ -2031,7 +2086,7 @@ function SampleActions({
   commands,
 }: {
   opened: () => void
-  commands: (false | [string, ReactNode, () => void])[]
+  commands: (false | [string, ReactNode, () => void, string?])[]
 }) {
   const menu = useRef<HTMLDetailsElement>(null)
   useEffect(() => {
@@ -2070,16 +2125,20 @@ function SampleActions({
       <div role="group" aria-label="Bond actions">
         {commands
           .filter((command) => command !== false)
-          .map(([label, icon, action]) => (
+          .map(([label, icon, action, disabledReason]) => (
             <button
               key={label}
+              disabled={!!disabledReason}
               onClick={() => {
                 close()
                 action()
               }}
             >
               {icon}
-              {label}
+              <span>
+                {label}
+                {disabledReason && <small>{disabledReason}</small>}
+              </span>
             </button>
           ))}
       </div>
@@ -2162,6 +2221,12 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
   const [emailRequested, setEmailRequested] = useState(false)
   const [packet, setPacket] = useState(false)
   const [printing, setPrinting] = useState(false)
+  const [tool, setTool] = useState<'wheel' | 'invoice' | 'statement' | 'archive'>()
+  const closeTool = () => setTool(undefined)
+  const openTool = (key: NonNullable<typeof tool>, title: string) => {
+    void log('Opened ' + title, nameOf(b), b.id)
+    setTool(key)
+  }
   const members = links.map(([field, role]) => ({ role, p: data.parties.find((p) => p.id === b[field]) }))
   const notes = data.notes
     .filter((n) => n.bondId === b.id)
@@ -2213,7 +2278,11 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
     if (pinning) return
     setPinning(true)
     try {
-      await ctx.save('note', { ...n, pinned: !n.pinned }, n.pinned ? 'Note unpinned' : 'Note pinned')
+      await ctx.save(
+        'note',
+        { ...n, expected: expectedNote(n), pinned: !n.pinned },
+        n.pinned ? 'Note unpinned' : 'Note pinned',
+      )
     } finally {
       setPinning(false)
     }
@@ -2228,13 +2297,49 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
     void log('Opened cash receipts from bond', nameOf(b), b.id)
     billing(b.id, true)
   }
-  const sampleActions =
-    data.demo && !data.staging && (data.user.role === 'Viewer' || data.user.role === 'Staff' || !!data.access)
+  const sampleActions = data.demo && !data.staging && !b.legacy
+  const unissued = b.status === 'Unissued'
+  const posted = bills.filter(({ invoice }) => invoice.status === 'Posted')
+  const canDraft = sampleActions && canViewBilling && can(data, 'billing.invoice') && !unissued
+  const canArchive = sampleActions && canEdit && unissued && !b.issued
+  const canStart = canEdit && !!newBondOffice(ctx)
+  const wheelReason =
+    (sampleActions &&
+      canViewBilling &&
+      (!premiumInvoices(data, b).length
+        ? 'Needs a posted premium invoice'
+        : !wheelCodes(data).length
+          ? 'No active E-Wheel codes'
+          : '')) ||
+    ''
+  const mailTo = b.mailTo === 'Default' || !b.mailTo ? 'Principal' : b.mailTo
+  const recipient = members.find((m) => m.role === mailTo)?.p
+  const email =
+    (mailTo === 'Other' ? b.otherRecipient : recipient?.inactive ? '' : recipient?.email)?.trim() || ''
+  const statementTo = /^[^ @]+@example\.(com|net|org|invalid)$/i.test(email) ? email : ''
+  function startLifecycle() {
+    setFlow(b)
+    void log(b.status === 'Open' ? 'Started renewal' : 'Started issue', nameOf(b), b.id)
+  }
+  async function toggleNoteTag(n: Note, tag: string) {
+    if (pinning || !canEditNotes) return
+    setPinning(true)
+    const remove = n.tag === tag
+    try {
+      await ctx.save(
+        'note',
+        { ...n, expected: expectedNote(n), tag: remove ? '' : tag },
+        remove ? 'Removed note tag' : 'Marked as ' + tag,
+      )
+    } finally {
+      setPinning(false)
+    }
+  }
   function printStatement() {
     void log('Previewed sample bond statement', nameOf(b), b.id)
     setPrinting(true)
   }
-  const statement = sampleActions && canViewBilling && printing && (
+  const statement = sampleActions && canViewBilling && (printing || tool === 'statement') && (
     <div className="bs-statement">
       <header>
         <strong>Bond Services</strong>
@@ -2266,7 +2371,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
         </div>
       </div>
       <h3>Invoices</h3>
-      {bills.length ? (
+      {posted.length ? (
         <table>
           <thead>
             <tr>
@@ -2279,7 +2384,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
             </tr>
           </thead>
           <tbody>
-            {bills.map(({ invoice, balance }) => (
+            {posted.map(({ invoice, balance }) => (
               <tr key={invoice.id}>
                 <td>{invoice.number}</td>
                 <td>{date(invoice.issued)}</td>
@@ -2292,7 +2397,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
           </tbody>
         </table>
       ) : (
-        <p>No invoices for this bond.</p>
+        <p>No posted invoices for this bond.</p>
       )}
       <footer>Fictional record for demonstration only. Balances include posted invoices only.</footer>
     </div>
@@ -2324,7 +2429,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
             <strong>{n.author || 'Unknown author'}</strong>
             <small>{/^\d{4}-\d{2}-\d{2}$/.test(n.at) ? date(n.at) : stamp(n.at)}</small>
             {n.legacyIndex !== undefined && !n.tag && <span className="badge">Imported</span>}
-            {n.tag && <span className="badge">{n.tag}</span>}
+            {n.tag && <span className="badge">{n.tag === 'eWheel' ? 'E-Wheel' : n.tag}</span>}
             {canEditNotes && (
               <div>
                 <button
@@ -2351,6 +2456,22 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
             )}
           </div>
           <p className={tab === 'Overview' ? 'bs-clamp' : ''}>{n.text}</p>
+          {sampleActions && canEditNotes && tab === 'Notes' && (
+            <div className="bp-tag-actions">
+              {tags.map((tag) => (
+                <button
+                  key={tag}
+                  className="btn small"
+                  disabled={pinning}
+                  aria-pressed={n.tag === tag}
+                  onClick={() => toggleNoteTag(n, tag)}
+                >
+                  {n.tag === tag ? 'Remove ' : 'Mark as '}
+                  {tag === 'eWheel' ? 'E-Wheel' : 'cash receipt'}
+                </button>
+              ))}
+            </div>
+          )}
         </article>
       ))}
       {noteCount > 0 && tab === 'Overview' && (
@@ -2379,10 +2500,23 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
           </div>
           <span className="muted">{[b.type, b.office].filter(Boolean).join(' · ')}</span>
         </div>
-        {sampleActions && (canViewFiles || canViewBilling || canViewHistory) && (
+        {sampleActions && (canStart || canProcess || canViewFiles || canViewBilling || canViewHistory) && (
           <SampleActions
             opened={() => void log('Opened bond actions', nameOf(b), b.id)}
             commands={[
+              canStart && ['Add new bond', <Plus />, () => ctx.openBond('new')],
+              canStart && ['Duplicate bond', <Copy />, () => edit(true)],
+              canProcess && [
+                unissued ? 'Issue bond' : 'Renew bond',
+                unissued ? <CheckCircle2 /> : <RefreshCw />,
+                startLifecycle,
+              ],
+              canDraft && [
+                'Create invoice',
+                <FileText />,
+                () => openTool('invoice', 'invoice draft from bond'),
+                b.flags.includes('No invoice') ? 'Invoicing is disabled' : '',
+              ],
               canViewFiles && ['Scanned Files', <Paperclip />, () => show('Files')],
               samples > 0 && [
                 'Email Files',
@@ -2392,7 +2526,19 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                   setEmailRequested(true)
                 },
               ],
-              canViewBilling && ['Print statement', <Printer />, printStatement],
+              canViewBilling && [
+                'Print statement',
+                <Printer />,
+                printStatement,
+                !posted.length ? 'Needs a posted invoice' : '',
+              ],
+              canViewBilling && [
+                'Email statement',
+                <Mail />,
+                () => openTool('statement', 'statement email'),
+                !posted.length ? 'Needs a posted invoice' : '',
+              ],
+              canViewBilling && ['E-Wheel', <RefreshCw />, () => openTool('wheel', 'E-Wheel'), wheelReason],
               samples > 0 && [
                 'Print package',
                 <FileText />,
@@ -2404,6 +2550,14 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
               canViewBilling && ['View invoices', <DollarSign />, viewLedger],
               canReceive && ['Record cash receipt', <DollarSign />, receivePayment],
               canViewHistory && ['View history', <History />, () => show('History')],
+              canArchive && [
+                'Archive bond',
+                <Archive />,
+                () => openTool('archive', 'bond archive review'),
+                invoices.length || data.renewals.some((r) => r.bondId === b.id)
+                  ? 'Has invoice or renewal history'
+                  : '',
+              ],
             ]}
           />
         )}
@@ -2421,7 +2575,52 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
           <PrintPackage ctx={ctx} b={b} />
         </Layer>
       )}
-      {statement && (
+      {tool === 'invoice' && canDraft && (
+        <DraftForm
+          ctx={ctx}
+          bonds={[b]}
+          close={closeTool}
+          done={() => {
+            closeTool()
+            show('Ledger')
+          }}
+        />
+      )}
+      {tool === 'archive' && canArchive && (
+        <ArchiveReview ctx={ctx} bond={b} close={closeTool} done={close} />
+      )}
+      {tool === 'wheel' && sampleActions && canViewBilling && (
+        <Layer label="E-Wheel" close={closeTool}>
+          <div className="bs-top">
+            <div>
+              <h2>E-Wheel</h2>
+              <span className="muted">
+                {nameOf(b)} · {b.office}
+              </span>
+            </div>
+            <Close onClick={closeTool} />
+          </div>
+          <EWheel ctx={ctx} b={b} close={closeTool} />
+        </Layer>
+      )}
+      {tool === 'statement' && statement && (
+        <Modal
+          title="Email statement"
+          subtitle={nameOf(b) + ' · ' + mailTo + ' · Demo only'}
+          close={closeTool}
+        >
+          <ReportEmail
+            ctx={ctx}
+            name={'statement for bond ' + nameOf(b)}
+            scope={b.office + ' · ' + date(today())}
+            count={posted.length}
+            total={money(outstanding / 100) + ' balance'}
+            statement={{ bondId: b.id, recipient: statementTo, preview: statement }}
+            close={closeTool}
+          />
+        </Modal>
+      )}
+      {printing && statement && (
         <Layer label="Statement preview" close={() => setPrinting(false)}>
           <div className="bs-top">
             <h2>Statement preview</h2>
@@ -2491,6 +2690,17 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                 </button>
               )}
             </div>
+            {sampleActions && canViewBilling && (
+              <div className="bp-dues">
+                <span>
+                  Current due <strong>{money((outstanding - future) / 100)}</strong>
+                </span>
+                <span>
+                  Future due <strong>{money(future / 100)}</strong>
+                </span>
+                {b.flags.includes('NNP') && <span className="bp-alert">Active notice of non-payment</span>}
+              </div>
+            )}
             {uploads.enabled && (
               <div className="sf-overview">
                 <button className="bs-link" onClick={() => show('Files')}>
@@ -2532,6 +2742,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                               ],
                             ]
                           : []),
+                        ...(b.creditScore ? [['Sample credit score', b.creditScore]] : []),
                         ['Number of terms', b.terms || 1],
                         ['Multi-year discount', (b.discount || 0) + '%'],
                       ] as [string, ReactNode][])
@@ -2539,6 +2750,13 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                   ['Surety share', hasValue(b, 'suretyPercent') ? b.suretyPercent + '%' : 'Unknown'],
                 ]}
               />
+              {sampleActions && b.additionalInfo && (
+                <p className="bp-info">
+                  <strong>Processing instructions</strong>
+                  <br />
+                  {b.additionalInfo}
+                </p>
+              )}
               {!!b.flags.length && (
                 <div className="bs-flags">
                   {b.flags.map((f) => (
@@ -2786,13 +3004,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
             </button>
           )}
           {canProcess && (
-            <button
-              className="btn primary"
-              onClick={() => {
-                setFlow(b)
-                void log(b.status === 'Open' ? 'Started renewal' : 'Started issue', nameOf(b), b.id)
-              }}
-            >
+            <button className="btn primary" onClick={startLifecycle}>
               {b.status === 'Open' ? (
                 <>
                   <RefreshCw size={15} /> Renew bond

@@ -91,6 +91,8 @@ export type Bond = {
   subagent: string
   flags: string[]
   mailTo: string
+  additionalInfo?: string
+  creditScore?: string
   otherRecipient?: string
   accountStatus?: string
   invoiceNote?: string
@@ -102,6 +104,9 @@ export type Bond = {
   dayFile: string
   suretyPercent: number
   updatedAt: string
+}
+export type ArchivedBond = Pick<Bond, 'id' | 'office' | 'number' | 'caseNumber' | 'type' | 'updatedAt'> & {
+  archive: { at: string; by: string; reason: string }
 }
 export type Note = {
   legacyIndex?: number
@@ -149,6 +154,7 @@ export type Entry = {
   shortPayChecked?: boolean
   returnCheck?: string
   returnCheckDate?: string
+  wheel?: boolean
   refund?: boolean
   suretyDate?: string
   suretyCheck?: string
@@ -197,6 +203,7 @@ export type Audit = {
 }
 export type User = { id: string; name: string; role: string }
 export type Data = {
+  archivedBonds?: ArchivedBond[]
   codes?: AdminCode[]
   ledgerUsage?: Record<string, number>
   officePrint?: Record<string, OfficePrint>

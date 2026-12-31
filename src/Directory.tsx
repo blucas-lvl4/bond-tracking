@@ -39,6 +39,7 @@ import {
   type Filters,
 } from './demoSearch'
 import { ReferenceFields } from './RecordFields'
+import { BondResultActions } from './BondResults.tsx'
 import permissions from './permissions.json'
 import { bondStatuses } from './codeTables'
 import './directory.css'
@@ -241,19 +242,20 @@ function criterion({ key, label, kind }: SearchField, filter: Filters) {
   return (role && !label.startsWith(role) ? role + label.toLowerCase() : label) + ' · ' + filter[key].trim()
 }
 const scenarioOf = (b: Bond) => (b.legacy ? b.legacy.scenario || 'Imported' : '')
-export function Directory({
-  data,
-  office,
-  log,
-  index,
-  renewals,
-  segment,
-  clearSegment,
-  changeOffice,
-  renderBond,
-  openBond,
-  newBond,
-}: DirectoryProps) {
+export function Directory(props: DirectoryProps) {
+  const {
+    data,
+    office,
+    log,
+    index,
+    renewals,
+    segment,
+    clearSegment,
+    changeOffice,
+    renderBond,
+    openBond,
+    newBond,
+  } = props
   const billing = can(data, 'billing.read')
   const [filter, set] = useState<Filters>({})
   const [group, chooseGroup] = useState(0)
@@ -299,6 +301,7 @@ export function Directory({
     return from && to && (kind === 'amount' ? Number(from) > Number(to) : from > to)
   })
   const scenarios = [...new Set(data.bonds.map(scenarioOf).filter(Boolean))].sort()
+  const accountOptions = search?.groups[0].fields.find((f) => f.key === 'accountStatus')?.options
   useLogFilter(
     log,
     'Filtered ' + (renewals ? 'renewals' : 'bonds'),
@@ -467,6 +470,7 @@ export function Directory({
           </p>
         </div>
         <div className="actions">
+          {search && !renewals && <BondResultActions ctx={props} rows={rows} />}
           <button className="btn" onClick={exportRows}>
             <Download /> Export
           </button>
@@ -522,6 +526,10 @@ export function Directory({
           </label>
           {!renewals && select('status', 'All statuses', bondStatuses(data))}
           {select('category', 'All classes', classes)}
+          {!renewals &&
+            billing &&
+            accountOptions &&
+            select('accountStatus', 'All account statuses', accountOptions)}
           {scenarios.length > 0 && select('scenario', 'All scenarios', scenarios)}
           <button
             ref={filterButton}

@@ -12,7 +12,17 @@ export function sampleDetails(store, kind, row, input, old, { string, date }) {
     }
   }
   if (kind === 'bond') {
-    text('accountStatus otherRecipient invoiceNote additionalDate additionalLabel')
+    text('accountStatus otherRecipient invoiceNote additionalDate additionalLabel creditScore')
+    check(
+      !row.creditScore || /^\d{1,3}$/.test(row.creditScore),
+      'Use up to three digits for the sample credit score.',
+    )
+    const details = string(
+      input.additionalInfo ?? old?.additionalInfo ?? '',
+      'additional bond information',
+      2000,
+    )
+    if (details) row.additionalInfo = details
     check(
       !row.accountStatus || options.accountStatuses.includes(row.accountStatus),
       'Choose a collection status.',

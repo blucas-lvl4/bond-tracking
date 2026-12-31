@@ -97,9 +97,15 @@ function SearchField({
   )
 }
 
-type EmailProps = Base & { name: string; scope: string; count: number; total: string }
-export function ReportEmail({ ctx, name, scope, count, total, close }: EmailProps) {
-  const [to, setTo] = useState('')
+type EmailProps = Base & {
+  name: string
+  scope: string
+  count: number
+  total: string
+  statement?: { bondId: string; recipient: string; preview: ReactNode }
+}
+export function ReportEmail({ ctx, name, scope, count, total, close, statement }: EmailProps) {
+  const [to, setTo] = useState(statement?.recipient || '')
   const [cc, setCc] = useState('')
   const [subject, setSubject] = useState('Bond Services · ' + name)
   const [body, setBody] = useState('I’ve attached the ' + name + ' for your review.')
@@ -111,8 +117,13 @@ export function ReportEmail({ ctx, name, scope, count, total, close }: EmailProp
   const people = emailReview(to, cc)
   const error = !count
     ? 'No report rows are available.'
-    : people.error || (!subject.trim() ? 'Enter a subject.' : !body.trim() ? 'Enter a message.' : '')
-  const size = count + (count === 1 ? ' row' : ' rows')
+    : people.error ||
+      (statement &&
+      [...people.primary, ...people.copies].some((a) => !/@example\.(com|net|org|invalid)$/i.test(a))
+        ? 'Use fictional addresses such as billing@example.com.'
+        : '') ||
+      (!subject.trim() ? 'Enter a subject.' : !body.trim() ? 'Enter a message.' : '')
+  const size = count + (statement ? (count === 1 ? ' invoice' : ' invoices') : count === 1 ? ' row' : ' rows')
   const target = [name, scope, size, people.count + (people.count === 1 ? ' recipient' : ' recipients')].join(
     ' · ',
   )
@@ -124,13 +135,21 @@ export function ReportEmail({ ctx, name, scope, count, total, close }: EmailProp
     setSubmitted(true)
     if (error || busy || sent) return
     if (!preview) {
-      void ctx.log('Previewed report email', target)
+      void ctx.log(
+        statement ? 'Previewed statement email' : 'Previewed report email',
+        target,
+        statement?.bondId,
+      )
       setPreview(true)
       return
     }
     setBusy(true)
     try {
-      await ctx.log('Simulated report email', target)
+      await ctx.log(
+        statement ? 'Simulated statement email' : 'Simulated report email',
+        target,
+        statement?.bondId,
+      )
       setSent(true)
     } finally {
       setBusy(false)
@@ -216,6 +235,18 @@ export function ReportEmail({ ctx, name, scope, count, total, close }: EmailProp
               </>
             )}
           </>
+        )}
+        {statement && !sent && (
+          <div className="bp-mail">
+            <details
+              onToggle={(e) => {
+                if (e.currentTarget.open) void ctx.log('Viewed statement attachment', scope, statement.bondId)
+              }}
+            >
+              <summary>View sample statement</summary>
+              {statement.preview}
+            </details>
+          </div>
         )}
         <div className="rpa-attached">
           <FileText size={21} />

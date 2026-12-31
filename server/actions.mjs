@@ -1,3 +1,4 @@
+import { activeBond, archiveBond, postWheel } from './bond-processing.mjs'
 import { sampleDetails, receiptUpdate, ledgerBatch } from './demo-workflows.mjs'
 import { archiveUploads, ledgerBalance, postCashReceipt } from './cash-receipts.mjs'
 import { createHash, randomUUID } from 'node:crypto'
@@ -144,7 +145,7 @@ function record(store, user, kind, input, options = {}) {
   let bondId = row.bondId
   switch (kind) {
     case 'bond': {
-      if (old) currentVersion(old, input)
+      if (old) currentVersion(activeBond(old), input)
       if (old?.legacy) row.legacy = old.legacy
       if (row.status !== 'Unissued') required(row.number, 'Bond number')
       required(row.caseNumber, 'Case number')
@@ -170,6 +171,7 @@ function record(store, user, kind, input, options = {}) {
         date(row[key], key, true)
       check(Array.isArray(input.flags) && input.flags.length <= 30, 'Invalid flags.')
       row.flags = [...new Set(input.flags.map((value) => string(value, 'flag', 80)))]
+      if (row.flags.includes('No credit')) delete row.creditScore
       row.amount = money(input.amount, 'bond amount')
       row.premium = money(input.premium, 'premium')
       check(
@@ -217,19 +219,39 @@ function record(store, user, kind, input, options = {}) {
       break
     }
     case 'note': {
-      const bond = store.read('bond', bondId)
+      const bond = activeBond(store.read('bond', bondId))
       check(!old || old.bondId === bondId, 'Notes cannot move between bonds.')
+      if (old && input.expected !== undefined) {
+        const before = input.expected
+        check(
+          before &&
+            old.text === before.text &&
+            old.pinned === before.pinned &&
+            (old.tag || '') === (before.tag || ''),
+          'This note changed since you opened it. Refresh and review the latest version.',
+          409,
+        )
+      }
       required(row.text, 'Note')
       check(typeof input.pinned === 'boolean', 'Invalid pin setting.')
       row.pinned = input.pinned
       row.author = old?.author ?? user.name
       row.at = old?.at ?? new Date().toISOString()
       target = bond.number || bond.caseNumber
+      if (old && old.tag !== row.tag && old.text === row.text)
+        label =
+          row.tag === 'eWheel'
+            ? 'Marked note as E-Wheel'
+            : row.tag === 'Cash receipt'
+              ? 'Marked note as cash receipt'
+              : row.tag
+                ? 'Changed note tag'
+                : 'Removed note tag'
       if (old && old.pinned !== row.pinned) label = row.pinned ? 'Pinned note' : 'Unpinned note'
       break
     }
     case 'invoice': {
-      const bond = store.read('bond', bondId)
+      const bond = activeBond(store.read('bond', bondId))
       check(!old || old.status === 'Draft', 'Posted invoices are locked. Record an adjustment instead.', 409)
       check(!old || old.bondId === bondId, 'Invoices cannot move between bonds.')
       check(!bond.flags.includes('No invoice'), 'Invoicing is disabled on this bond.')
@@ -271,7 +293,7 @@ function record(store, user, kind, input, options = {}) {
       check(adjustment || cents(row.amount) <= remaining, 'Amount exceeds the outstanding balance.', 409)
       bondId = invoice.bondId
       target = invoice.number
-      label = 'Recorded ' + row.kind.toLowerCase()
+      label = row.wheel ? 'Posted E-Wheel adjustment' : 'Recorded ' + row.kind.toLowerCase()
       break
     }
   }
@@ -279,7 +301,7 @@ function record(store, user, kind, input, options = {}) {
 }
 
 function lifecycle(store, user, action, input) {
-  const old = store.read('bond', input.id)
+  const old = activeBond(store.read('bond', input.id))
   currentVersion(old, input)
   const bond = { ...old, updatedAt: nextVersion(old) }
   const renewal = action === 'renew'
@@ -366,7 +388,7 @@ function requireWriter(user) {
 function documentTarget(store, input) {
   check(!input.id, 'Upload a new document instead of changing an existing file.', 409)
   const bondId = string(input.bondId, 'bond ID', 128)
-  store.read('bond', bondId)
+  activeBond(store.read('bond', bondId))
   const name = string(input.name, 'file name', 240)
   check(name && !/[\\/\x00-\x1f]/.test(name) && !['.', '..'].includes(name), 'Invalid file name.')
   return { bondId, name }
@@ -422,6 +444,7 @@ async function saveDocument(store, user, { bondId, name }, content) {
   try {
     return store.transaction(() => {
       ensureNew()
+      activeBond(store.read('bond', bondId))
       if (user.access) {
         const access = resolveAccess(store, user, user.access.preview ? user.access.id : undefined)
         grantAction(store, { ...user, access }, 'document', { bondId })
@@ -466,9 +489,15 @@ export function perform(store, user, action, input) {
       return ''
     }
     requireWriter(user)
+    if (action === 'bondarchive' || action === 'ewheel') {
+      check(editableDemo(store, user), 'This action requires the editable demo.', 403)
+      return action === 'bondarchive'
+        ? archiveBond(store, user, input, { currentVersion, nextVersion, string })
+        : postWheel(store, user, input, { currentVersion, string, record })
+    }
     if (action === 'noticedate') {
       check(editableDemo(store, user), 'Notice date updates require the editable demo.', 403)
-      const old = store.read('bond', input.id)
+      const old = activeBond(store.read('bond', input.id))
       currentVersion(old, input)
       date(input.date, 'special notice')
       check(input.date !== old.specialNotice, 'Choose a different special notice date.')

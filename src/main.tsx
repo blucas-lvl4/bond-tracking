@@ -54,6 +54,7 @@ import {
 import { Dashboard } from './Dashboard'
 import { AuditLog, Dialog, Directory, Maintenance, useLogFilter, type DirectoryResults } from './Directory'
 import { Finance } from './Finance'
+import { ArchivedBonds } from './BondArchive'
 import { availableReports } from './reportCatalog'
 import { BondPanel, Parties } from './Records'
 import { SampleMigration } from './SampleMigration'
@@ -663,6 +664,7 @@ function App() {
               <Dashboard {...ctx} index={index} drill={drill} navigate={navigate} />
             </>
           )}
+          {page === 'Bonds' && <ArchivedBonds key={office} {...ctx} />}
           {(page === 'Bonds' || page === 'Renewals') && (
             <Directory
               key={page + (segment?.label || '')}

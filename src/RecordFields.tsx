@@ -58,6 +58,19 @@ export function CollectionFields({ b, data, change }: { b: Bond; data: Data; cha
       <small className="bs-wide">
         Enter the final premium after any discount. Terms and discount are for reference.
       </small>
+      <label className="field">
+        Sample credit score
+        <input
+          type="text"
+          maxLength={3}
+          pattern="[0-9]{1,3}"
+          inputMode="numeric"
+          disabled={b.flags.includes('No credit')}
+          placeholder={b.flags.includes('No credit') ? 'No credit' : 'Fictional score only'}
+          value={b.creditScore || ''}
+          onChange={(e) => change({ ...b, creditScore: e.target.value })}
+        />
+      </label>
       <label className="field bs-wide">
         Special invoice note
         <textarea

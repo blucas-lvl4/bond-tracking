@@ -1,4 +1,5 @@
 import { check } from './store.mjs'
+import { excludeArchived } from './bond-processing.mjs'
 import { readAdmin } from './admin.mjs'
 import catalog from '../src/permissions.json' with { type: 'json' }
 
@@ -7,6 +8,8 @@ const rights = new Map(
   Object.entries({
     bond: 'bonds.edit',
     noticedate: 'bonds.edit',
+    bondarchive: 'bonds.edit',
+    ewheel: 'billing.adjust',
     issue: 'bonds.issue',
     renew: 'bonds.renew',
     party: 'parties.edit',
@@ -226,7 +229,7 @@ export function workspace(store, user) {
         return { name: u.name, code: u.employeeCode, newPercent, renewalPercent, commissionType, courts }
       })
   }
-  if (!access) return data
+  if (!access) return excludeArchived(data, editableDemo(store, user))
   data.access = access
   data.parties = scopedParties(data.parties, data.bonds, access)
   data.bonds = data.bonds.filter((b) => visible(access, b))
@@ -238,7 +241,7 @@ export function workspace(store, user) {
   data.invoices = access.permissions.includes('billing.read') ? data.invoices.filter(linked) : []
   const invoices = new Set(data.invoices.map((i) => i.id))
   data.entries = data.entries.filter((e) => invoices.has(e.invoiceId))
-  return data
+  return excludeArchived(data, access.permissions.includes('bonds.edit'))
 }
 
 export function profileHistory(store, access, bondId = '') {
@@ -279,7 +282,9 @@ export function profileRecent(store, access, office) {
   if (!access.permissions.includes('audit.read')) return []
   const bonds = new Set(
     store.db
-      .prepare("SELECT id FROM active_records WHERE kind='bond' AND (?='' OR body->>'office'=?)")
+      .prepare(
+        "SELECT id FROM active_records WHERE kind='bond' AND body->>'archive' IS NULL AND (?='' OR body->>'office'=?)",
+      )
       .all(office, office)
       .map((r) => r.id),
   )
@@ -346,6 +351,16 @@ export function grantAction(store, user, action, input) {
       }
       break
     }
+    case 'bondarchive':
+      bond(input.bondId)
+      break
+    case 'ewheel':
+      requireGrant(a, 'billing.read')
+      requireGrant(a, 'billing.ledger')
+      requireGrant(a, 'notes.add')
+      bond(input.bondId)
+      invoice(input.invoiceId)
+      break
     case 'noticedate':
       requireGrant(a, 'billing.read')
       requireGrant(a, 'reports.bonds')

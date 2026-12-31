@@ -249,6 +249,7 @@ export function Modal({
             close()
           }
           if (e.key !== 'Tab') return
+          e.stopPropagation()
           const nodes = ref.current?.querySelectorAll<HTMLElement>(
             'button:enabled, input:enabled, select:enabled, textarea:enabled',
           )
@@ -397,7 +398,13 @@ function PaperInvoice({ bill, demo, office }: { bill: Bill; demo: boolean; offic
 }
 
 type EditProps = { ctx: Context; close: () => void; done: (id: string) => void }
-function DraftForm({ ctx, bonds, existing, close, done }: EditProps & { bonds: Bond[]; existing?: Invoice }) {
+export function DraftForm({
+  ctx,
+  bonds,
+  existing,
+  close,
+  done,
+}: EditProps & { bonds: Bond[]; existing?: Invoice }) {
   const [query, setQuery] = useState('')
   const [bondId, setBondId] = useState(existing?.bondId || (bonds.length === 1 ? bonds[0].id : ''))
   const [busy, setBusy] = useState(false)

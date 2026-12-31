@@ -984,3 +984,172 @@ test('preview accounting enforces office, bank, reversal, archive and audit gran
   assert.ok((await row()).reversedBy)
   assert.ok(!(await get(viewer)).entries.some((e) => e.reversalOf))
 })
+
+test('E-Wheel posts one reviewed premium adjustment and safe note with office and role checks', async (t) => {
+  const { start, get, send, request } = fixture(t)
+  await start()
+  const { bonds, admin } = await get(staff)
+  const sam = profileApi(request, 'sam')
+  const nora = profileApi(request, 'nora')
+  const leo = profileApi(request, 'leo')
+  const eligible = bonds.filter((b) => b.status === 'Open' && !b.flags.includes('No invoice'))
+  const [bond, other] = eligible.filter((b) => b.office === 'San Diego')
+  const outside = eligible.find((b) => !['San Diego', 'Los Angeles'].includes(b.office))
+  const invoice = (b, ledgerCode = '1', status = 'Posted') =>
+    send('invoice', {
+      bondId: b.id,
+      status,
+      amount: 50.25,
+      description: 'Sample premium',
+      issued: '2026-06-15',
+      due: '2026-07-15',
+      batch: 'Daily',
+      ledgerCode,
+    })
+  const invoiceId = await invoice(bond)
+  const fee = await invoice(bond, '23')
+  const draft = await invoice(bond, '2', 'Draft')
+  const crossBond = await invoice(other)
+  const foreign = await invoice(outside)
+  const initial = await get(staff)
+  const change = {
+    bondId: bond.id,
+    updatedAt: bond.updatedAt,
+    invoiceId,
+    balance: 5025,
+    amount: -10.05,
+    ledgerCode: '30',
+    reason: 'Sample premium correction',
+    date: '2026-07-01',
+  }
+
+  await send('ewheel', change, 403, viewer)
+  await leo.submit('ewheel', change, 403)
+  const finance = (await nora.read()).access.permissions
+  assert.ok(finance.includes('billing.adjust') && !finance.includes('notes.add'))
+  await nora.submit('ewheel', change, 403)
+  await sam.submit('ewheel', { ...change, invoiceId: foreign }, 403)
+  await sam.submit('ewheel', { ...change, bondId: outside.id, updatedAt: outside.updatedAt }, 403)
+  const role = admin.roles.find((r) => r.id === 'accounting')
+  await send('adminrole', {
+    version: admin.version,
+    record: { ...role, permissions: role.permissions.filter((p) => p !== 'billing.adjust') },
+  })
+  await sam.submit('ewheel', change, 403)
+  await send('adminrole', { version: admin.version + 1, record: role })
+
+  for (const bad of [
+    { invoiceId: crossBond },
+    { invoiceId: fee },
+    { invoiceId: draft },
+    { balance: 5026 },
+    { updatedAt: 'stale' },
+  ])
+    await sam.submit('ewheel', { ...change, ...bad }, 409)
+  for (const bad of [
+    { ledgerCode: '6' },
+    { ledgerCode: '999' },
+    { reason: ' ' },
+    { reason: 'multi\nline' },
+    { amount: 0 },
+    { amount: 1.345 },
+    { date: '2026-06-31' },
+  ])
+    await sam.submit('ewheel', { ...change, ...bad }, 400)
+  const id = await sam.submit('ewheel', {
+    ...change,
+    premium: 0,
+    amountDue: 0,
+    status: 'Closed',
+    author: 'Spoofed',
+  })
+  await sam.submit('ewheel', change, 409)
+  await start()
+  const saved = await get(staff)
+  assert.deepEqual(
+    saved.bonds.find((b) => b.id === bond.id),
+    bond,
+  )
+  assert.deepEqual(
+    saved.invoices.find((i) => i.id === invoiceId),
+    initial.invoices.find((i) => i.id === invoiceId),
+  )
+  assert.equal(saved.entries.length, initial.entries.length + 1)
+  const entry = saved.entries.find((e) => e.id === id)
+  assert.equal(entry.wheel, true)
+  assert.equal(entry.kind, 'Adjustment')
+  assert.equal(entry.reference, change.reason)
+  assert.equal(entry.invoiceId, invoiceId)
+  assert.equal(entry.amount, change.amount)
+  assert.equal(entry.date, change.date)
+  assert.equal(entry.ledgerCode, change.ledgerCode)
+  assert.equal(entry.postedById, staff.user.id)
+  assert.equal(entry.postedProfileId, 'sam')
+  assert.equal(saved.notes.length, initial.notes.length + 1)
+  const note = saved.notes.find((n) => !initial.notes.some((old) => old.id === n.id))
+  assert.equal(note.bondId, bond.id)
+  assert.equal(note.tag, 'eWheel')
+  assert.match(note.author, /Preview Sam Rivera \(sam\)/)
+  const scoped = await leo.read()
+  assert.ok(scoped.notes.some((n) => n.id === note.id))
+  assert.equal(scoped.entries.length, 0)
+  assert.ok(!note.text.includes(change.reason) && !note.text.includes('10.05'))
+  assert.ok(!(await get(viewer)).entries.some((e) => e.id === id))
+  const history = await get(staff, '/api/audit?bondId=' + bond.id)
+  const writes = history.filter((e) => e.entityId === id || e.entityId === note.id)
+  assert.equal(writes.length, 2)
+  assert.ok(
+    writes.every((e) => e.source === 'server' && e.actorId === staff.user.id && e.actor.includes('(sam)')),
+  )
+  assert.deepEqual(writes.find((e) => e.action === 'Posted E-Wheel adjustment').changes.amount, [
+    null,
+    change.amount,
+  ])
+  assert.deepEqual(writes.find((e) => e.entity === 'note').changes.tag, [null, 'eWheel'])
+  assert.ok(history.some((e) => e.action === 'Rejected ewheel' && /balance changed/.test(e.target)))
+})
+
+test('old attachment links stay locked during archive and quick note tags reject stale text', async (t) => {
+  const { start, send, get, request } = fixture(t)
+  await start()
+  const bond = (await get(staff)).bonds.find((b) => b.status === 'Unissued')
+  const bondId = bond.id
+  const noteId = await send('note', { bondId, text: 'Sample note', pinned: false, tag: '' })
+  const note = (await get(staff)).notes.find((n) => n.id === noteId)
+  await send('note', { ...note, expected: note, tag: 'Cash receipt' })
+  await send('note', { ...note, expected: note, tag: 'eWheel' }, 409)
+  const updated = (await get(staff)).notes.find((n) => n.id === noteId)
+  assert.equal(updated.tag, 'Cash receipt')
+  await send('note', { ...updated, expected: updated, text: 'Latest sample wording' })
+  await send('note', { ...updated, expected: updated, pinned: true }, 409)
+  const bytes = Buffer.from('%PDF-1.7\n% Sample attachment\n%%EOF\n')
+  const file = await send('document', { bondId, name: 'Sample.pdf', base64: bytes.toString('base64') })
+  const path = '/api/documents/' + file
+  const checkFile = async () =>
+    assert.deepEqual(Buffer.from(await (await request(staff, path)).arrayBuffer()), bytes)
+  await checkFile()
+  const change = { bondId, updatedAt: bond.updatedAt, archived: true, reason: 'Archive review' }
+  await send('bondarchive', change, 403, viewer)
+  await send('bondarchive', change)
+  await request(staff, path, 404)
+  const archived = await get(staff)
+  assert.ok(!archived.documents.some((d) => d.id === file))
+  assert.ok(!archived.notes.some((n) => n.id === noteId))
+  assert.ok(!(await get(staff, '/api/recent')).some((e) => e.bondId === bondId))
+  await start()
+  await request(staff, path, 404)
+  const old = archived.archivedBonds.find((b) => b.id === bondId)
+  await send('bondarchive', {
+    ...change,
+    archived: false,
+    updatedAt: old.updatedAt,
+    reason: 'Restore review',
+  })
+  await checkFile()
+  const state = await get(staff)
+  assert.equal(state.notes.find((n) => n.id === noteId).text, 'Latest sample wording')
+  assert.equal(state.documents.find((d) => d.id === file).bondId, bondId)
+  const audit = await get(staff, '/api/audit?bondId=' + bondId)
+  for (const action of ['Marked note as cash receipt', 'Archived unissued bond', 'Restored unissued bond'])
+    assert.ok(audit.some((e) => e.action === action && e.actorId === staff.user.id && e.bondId === bondId))
+})

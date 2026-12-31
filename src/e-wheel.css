@@ -1,0 +1,95 @@
+.ew-panel > * + * {
+  margin-top: 14px;
+}
+.ew-intro,
+.ew-sign,
+.ew-sign button,
+.ew-review div,
+.ew-balance div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ew-intro {
+  color: var(--secondary);
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.ew-intro .badge {
+  color: var(--accent);
+  background: var(--tint);
+}
+.ew-sign {
+  background: var(--soft);
+  border-radius: 10px;
+  padding: 4px;
+}
+.ew-sign button {
+  flex: 1;
+  justify-content: center;
+  padding: 8px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--secondary);
+}
+.ew-sign button[aria-pressed='true'] {
+  background: var(--panel);
+  box-shadow: 0 1px 5px #0002;
+  color: var(--accent);
+}
+.ew-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.ew-review,
+.ew-balance {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.ew-review div,
+.ew-balance div {
+  justify-content: space-between;
+  align-items: baseline;
+}
+.ew-review div + div,
+.ew-balance div + div {
+  margin-top: 7px;
+}
+.ew-review dt,
+.ew-balance dt {
+  color: var(--secondary);
+  flex-shrink: 0;
+}
+.ew-review dd,
+.ew-balance dd {
+  margin: 0;
+  font-weight: 550;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.ew-balance {
+  background: var(--soft);
+}
+.ew-balance div:last-child {
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+.ew-balance div:last-child dd {
+  font-size: 19px;
+  color: var(--accent);
+}
+@media (max-width: 425px) {
+  .ew-fields {
+    grid-template-columns: 1fr;
+  }
+  .ew-balance div,
+  .ew-review div {
+    flex-wrap: wrap;
+  }
+}

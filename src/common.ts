@@ -66,6 +66,7 @@ export function indexData(data: Data) {
         b.underwriter,
         b.office,
         b.description,
+        b.additionalInfo,
         b.dayFile,
         b.mailTo,
         b.accountStatus,

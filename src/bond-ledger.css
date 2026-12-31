@@ -98,3 +98,40 @@
     vertical-align: top;
   }
 }
+.bl .bs-strip {
+  flex-wrap: wrap;
+}
+.bl .bs-strip .btn[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--accent);
+}
+.bl-detail small,
+.bl-print .bl-lines small {
+  display: block;
+}
+.bl .bl-detail :is(th, td) {
+  padding: 10px 7px;
+  vertical-align: top;
+}
+.bl .bl-detail th {
+  position: sticky;
+  top: 0;
+}
+.bl-detail :is(th, td):not(:first-child) {
+  text-align: right;
+}
+.bl .bl-detail td:last-child {
+  color: var(--accent);
+}
+.bl-print .bl-detail :is(td, th):not(:first-child) {
+  text-align: right;
+}
+.bl-print .bl-lines strong {
+  font-size: 9pt;
+}
+.bl-print .table-scroll {
+  overflow: visible;
+}
+.bl-print .bl-summary {
+  margin-top: 12pt;
+}

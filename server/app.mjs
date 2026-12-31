@@ -38,6 +38,8 @@ const demoActions = new Set([
   'adminoffice',
   'bond',
   'noticedate',
+  'bondarchive',
+  'ewheel',
   'party',
   'note',
   'issue',
@@ -250,10 +252,12 @@ export function app(primary, authenticate, dist = 'dist', editor) {
         const file = store.read('document', match[1])
         bondId = file.bondId
         checkBond(store, user.access, bondId)
+        check(!store.read('bond', bondId).archive, 'File unavailable on an archived bond.', 404)
         const content = await store.vault.get(file)
         user = asProfile()
         requireGrant(user.access, 'files.read')
         checkBond(store, user.access, bondId)
+        check(!store.read('bond', bondId).archive, 'File unavailable on an archived bond.', 404)
         check(content, 'File not found.', 404)
         store.audit(user, 'Downloaded document', file.name, {
           bondId: file.bondId,

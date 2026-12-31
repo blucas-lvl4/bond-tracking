@@ -14,6 +14,17 @@ See [System administration](administration.md) to manage sample profiles, roles,
 4. Choose **Issue bond**, review the date and draft amount, and confirm. Choose **Renew bond** to extend the anniversary. The ledger shows separate draft invoices unless invoicing is disabled. Post a draft in Invoices and record a sample receipt in Accounting to change the internal balance. The separate QuickBooks simulation only updates its own tab's simulated balances.
 5. Check **History**, refresh and reopen the bond. All saved records, attachments and server audit events persist across sessions. See the walkthrough below for the read-only projections and other simulations.
 
+## Bond processing walkthrough
+
+Use only fictional records, contact details, scores and documents. The editor saves changes in the shared demo. Viewer access is read-only.
+
+1. In **Bonds**, narrow the list by office, bond status or account status. **Print results** previews every filtered page in the current order, with principals, obligees and bond amounts. **Email outstanding invoices** separates eligible invoices from skipped items. Review the reasons, select invoices, and choose **Review emails**. **Simulate send** records the review without sending any email.
+2. Open a bond and choose **Edit bond → Additional bond information** for processing instructions. **No credit** clears the sample score. **NNP** marks an active notice of non-payment. The overview separates current and future balances. In **Notes**, pin a note or mark it as a cash receipt or E-Wheel note. Each note has one tag.
+3. Use **Actions** to start a new application, duplicate a bond, issue an unissued bond, or renew an open one. **Create invoice** opens a draft for this bond when invoicing is enabled. After posting, **Email statement** previews the selected billing party and posted charges. Choose **View sample statement** to check the attachment. Use an address like billing@example.com.
+4. In **Ledger → Invoice O/S detail**, select an invoice number to see its entries. Nonzero posted balances include credits. A due date after today counts as future. Print or export the outstanding balances, or return to transactions and select the rows you need. Without a selection, the ledger uses all displayed transactions.
+5. On a bond with a posted premium invoice, open **Actions → E-Wheel**. Select an adjustment code, direction, amount and posting date. Review the projected balance. Authorized staff can supply a reason and post a sample adjustment with a tagged note. No external service is contacted and no money moves.
+6. On an unissued application with no issue date, invoices or renewals, choose **Actions → Archive bond**. Supply a reason. From **Bonds → Archived bonds**, restore it with a reason. Its number stays reserved and its notes, encrypted files and history are retained. The audit log preserves both actions.
+
 ## Search, collections and batch processing
 
 All examples use the separate sample workspace. Only the Staff login can save changes on the hosted demo. Use fictional data and files only.
