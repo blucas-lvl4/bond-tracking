@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowDownUp, ArrowUp, Info, LockKeyhole, Pencil, Plus, Search } from 'lucide-react'
 import { Dialog, Pager, useLogFilter } from './Directory'
+import { discard, useUnsaved } from './RecordUi'
 import { codeUsage, fixedStatus, ledgerCategories } from './codeTables'
 import type { AdminCode, Context } from './types'
 import './code-books.css'
@@ -47,8 +48,12 @@ function CodeEditor({
   const { item, name, links } = books[original.kind]
   const fixed = fixedStatus(original)
   const locked = usage > 0 && original.kind !== 'status'
+  const dirty = JSON.stringify(draft) !== JSON.stringify(original)
+  useUnsaved(dirty)
   const cancel = () => {
-    if (!saving) close()
+    if (saving || (dirty && !discard())) return
+    if (dirty) void ctx.log('Discarded code changes', original.id || 'New ' + item)
+    close()
   }
 
   useEffect(() => {

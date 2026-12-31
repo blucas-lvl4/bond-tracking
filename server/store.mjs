@@ -94,7 +94,9 @@ export class Store {
     `)
     if (this.demo)
       this.db.exec(
-        "CREATE INDEX IF NOT EXISTS history_by_directory ON audit(entity,entityId,id) WHERE source='server'",
+        `CREATE INDEX IF NOT EXISTS history_by_directory ON audit(entity,entityId,id) WHERE source='server';
+         CREATE INDEX IF NOT EXISTS viewed_by_login ON audit(actorId,actor,id DESC,bondId)
+          WHERE source='client' AND action='Viewed bond';`,
       )
     this.transaction(() => {
       if (this.db.prepare('PRAGMA user_version').get().user_version) return
@@ -195,6 +197,32 @@ export class Store {
       .all(size + 1, offset)
     const next = bonds.length > size || documents.length > size ? offset + size : null
     return { user, demo: this.demo, bonds: bonds.slice(0, size), documents: documents.slice(0, size), next }
+  }
+
+  // Recheck the current record and office scope on every read. The verified actor
+  // display includes the preview/profile ID, keeping role previews separate.
+  viewedBonds(user, office) {
+    check(this.demo && !this.staging, 'Recent bonds require the sample workspace.', 403)
+    const scope = user.access ? JSON.stringify(user.access.offices) : ''
+    const rows = this.db
+      .prepare(
+        `
+      SELECT a.bondId, a.at
+      FROM audit a JOIN active_records r ON r.id=a.bondId AND r.kind='bond'
+      WHERE a.source='client' AND a.action='Viewed bond' AND a.actorId=? AND a.actor=?
+        AND r.body->>'archive' IS NULL AND r.body->>'legacy' IS NULL
+        AND (?='' OR r.body->>'office'=?)
+        AND (?='' OR r.body->>'office' IN (SELECT value FROM json_each(?)))
+      ORDER BY a.id DESC
+    `,
+      )
+      .iterate(user.id, user.name, office, office, scope, scope || '[]')
+    const unique = new Map()
+    for (const row of rows) {
+      if (!unique.has(row.bondId)) unique.set(row.bondId, row)
+      if (unique.size === 20) break
+    }
+    return [...unique.values()]
   }
 
   recent(office) {

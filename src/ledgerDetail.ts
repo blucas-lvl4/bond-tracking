@@ -80,7 +80,20 @@ export function paymentInfo(b: Bond, e: Entry) {
   return { payee, ...flatCommission(e.amount, rate) }
 }
 
+// Keep the prior export shape for ledgers with no recorded terms. When
+// combined with newer invoices, unknown dates remain blank.
+function termColumns(rows: { invoice: Invoice }[]) {
+  const recorded = rows.some((row) => row.invoice.termSnapshot)
+  return {
+    labels: recorded ? ['Term source', 'Term effective date', 'Term anniversary'] : [],
+    values({ termSnapshot: term }: Invoice) {
+      return recorded ? [term?.kind || '', term?.effective || '', term?.anniversary || ''] : []
+    },
+  }
+}
+
 export function ledgerCsv(b: Bond, rows: LedgerLine[]) {
+  const terms = termColumns(rows)
   return [
     [
       'Bond',
@@ -105,6 +118,7 @@ export function ledgerCsv(b: Bond, rows: LedgerLine[]) {
       'Check date',
       'Current effective date',
       'Current anniversary',
+      ...terms.labels,
     ],
     ...rows.map(({ invoice: i, entry: e, day, amount }) => {
       const info = e && paymentInfo(b, e)
@@ -131,12 +145,14 @@ export function ledgerCsv(b: Bond, rows: LedgerLine[]) {
         e?.returnCheckDate || '',
         b.effective,
         b.anniversary,
+        ...terms.values(i),
       ]
     }),
   ]
 }
 
 export function detailCsv(b: Bond, open: Detail[]) {
+  const terms = termColumns(open)
   return [
     [
       'Bond',
@@ -150,6 +166,7 @@ export function detailCsv(b: Bond, open: Detail[]) {
       'Adjustments',
       'Returns',
       'Balance',
+      ...terms.labels,
     ],
     ...open.map((r) => [
       b.number,
@@ -163,6 +180,7 @@ export function detailCsv(b: Bond, open: Detail[]) {
       r.adjustments / 100,
       r.returns / 100,
       r.balance / 100,
+      ...terms.values(r.invoice),
     ]),
   ]
 }

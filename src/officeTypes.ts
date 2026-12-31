@@ -1,4 +1,5 @@
 import type { Bond } from './types'
+import { sameName } from './maintenanceData.ts'
 
 export type InvoiceText = {
   category: string
@@ -84,6 +85,6 @@ export function invoiceSettings(
     invoiceText:
       settings?.invoiceTexts?.find(matches) ??
       settings?.invoiceTexts?.find((row) => row.active && row.category === 'ALL'),
-    payment: choices?.find((row) => row.type === bond.type) ?? choices?.find((row) => !row.type),
+    payment: choices?.find((row) => sameName(row.type, bond.type)) ?? choices?.find((row) => !row.type),
   }
 }

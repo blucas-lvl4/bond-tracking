@@ -23,6 +23,8 @@ import { OfficeSettingsFields } from './OfficeSettings'
 import { ProfileFields } from './ProfileFields'
 import { splitProfileName } from './profileTypes'
 import { Dialog, Pager, useLogFilter } from './Directory'
+import { discard, useUnsaved } from './RecordUi'
+import { officeNameLock } from './maintenanceData'
 import permissions from './permissions.json'
 import './administration.css'
 
@@ -379,7 +381,9 @@ function Editor({
   const type = kind(record)
   const linked = admin.users.filter((u) => u.roleIds.includes(record.id))
   const homes = admin.users.filter((u) => u.active && u.homeOfficeId === record.id)
-  const locked = bonds > 0 && type === 'office'
+  const lockReason = type === 'office' && original.id ? officeNameLock(ctx.data, original.name, bonds) : ''
+  const dirty = JSON.stringify(record) !== JSON.stringify(original)
+  useUnsaved(dirty)
   const title = (original.id ? 'Edit ' : 'New ') + type
 
   useEffect(() => {
@@ -433,7 +437,9 @@ function Editor({
     return ''
   }
   const cancel = () => {
-    if (!saving) close()
+    if (saving || (dirty && !discard())) return
+    if (dirty) void ctx.log('Discarded ' + type + ' changes', original.id || 'New ' + type)
+    close()
   }
   return (
     <Dialog title={title} close={cancel}>
@@ -464,7 +470,7 @@ function Editor({
               {type === 'user' ? 'Full name' : type === 'role' ? 'Role name' : 'Office name'}
               <input
                 required
-                readOnly={locked}
+                readOnly={!!lockReason}
                 maxLength={120}
                 value={record.name}
                 onChange={(e) =>
@@ -529,10 +535,7 @@ function Editor({
               </label>
             )}
           </div>
-          {locked &&
-            note(
-              'The office name is locked because ' + bonds.toLocaleString() + ' bond records reference it.',
-            )}
+          {lockReason && note('The office name is locked. ' + lockReason)}
           {'roleIds' in record && 'roleIds' in original && (
             <>
               <UserFields user={record} original={original} admin={admin} change={change} />

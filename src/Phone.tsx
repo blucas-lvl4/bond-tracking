@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   ArrowDownLeft,
   Clock3,
+  NotebookPen,
   Delete,
   Grip,
   Pause,
@@ -20,11 +21,22 @@ import {
   X,
 } from 'lucide-react'
 import type { Session, Web } from 'sip.js'
-import type { Bond, Context, Data, Party } from './types'
+import type { Bond, Context, Data } from './types'
 import { initials, money, date } from './common'
+import { Close, Layer, discard, useUnsaved } from './RecordUi'
+import {
+  callerDirectory,
+  callerIds,
+  callSummary,
+  canSaveCallNote,
+  findCallers,
+  linkedSampleBond,
+  normalized,
+  type Recap,
+} from './demoCalls'
 import './phone.css'
 
-type Props = Context & { busy: boolean }
+type Props = Context & { busy: boolean; openBondId: string }
 type Call = {
   number: string
   session?: Session
@@ -35,15 +47,6 @@ type Call = {
   bondIds: string[]
   outbound?: boolean
   held?: boolean
-}
-type Recap = {
-  name: string
-  number: string
-  at: number
-  duration: string
-  bondId?: string
-  outcome: string
-  outbound: boolean
 }
 const destinations = ['Renewals', 'Accounting', 'Underwriting']
 const keypad = [
@@ -63,16 +66,6 @@ const keypad = [
 const phoneViews = ['Incoming', 'Dial pad', 'Recent'] as const
 type PhoneView = (typeof phoneViews)[number]
 
-// US formatting and country code differences are harmless. Don't infer identity
-// from partial numbers, private caller IDs or international suffix matches.
-function normalized(raw: string) {
-  const n = raw
-    .trim()
-    .replace(/[\s().-]/g, '')
-    .replace(/^\+1(?=\d{10}$)/, '')
-  return /^1?\d{10}$/.test(n) ? n.slice(-10) : ''
-}
-
 const formOpen = () => !!document.querySelector('[aria-modal="true"]')
 
 function matches(data: Data, number: string) {
@@ -83,9 +76,7 @@ function matches(data: Data, number: string) {
       )
     : []
   const ids = new Set(parties.map((p) => p.id))
-  const bonds = data.bonds.filter((b) =>
-    [b.principal, b.attorney, b.paralegal, b.obligee, b.subagent].some((id) => ids.has(id)),
-  )
+  const bonds = data.bonds.filter((b) => callerIds(b).some((id) => ids.has(id)))
   return { parties, bonds }
 }
 
@@ -103,36 +94,107 @@ function Timer({ start }: { start: number }) {
   return <span>{time}</span>
 }
 
-function findCallers(data: Data, search: string) {
-  const query = search.toLowerCase().trim()
-  const digits = query.replace(/\D/g, '')
-  const result = (party: Party) =>
-    normalized(party.phone) &&
-    (!query ||
-      [party.name, party.company, party.role, party.phone].join(' ').toLowerCase().includes(query) ||
-      (digits && party.phone.replace(/\D/g, '').includes(digits)))
-  const callers = data.parties
-    .flatMap((p) => {
-      if (!data.demo || !p.mobile || normalized(p.mobile) === normalized(p.phone)) return [p]
-      return [p, { ...p, phone: p.mobile, role: p.role + ' · Mobile' }]
-    })
-    .filter(result)
-  if (query) return callers.slice(0, 8)
-  // Surface both single-record callers and parties who may have several bonds.
-  const examples = [callers.find((p) => p.role === 'Principal'), callers.find((p) => p.role === 'Attorney')]
-  return Array.from(new Set([...examples.filter((p): p is Party => !!p), ...callers])).slice(0, 8)
+function CallNote({ ctx, recap, done }: { ctx: Context; recap: Recap; done: (noteId?: string) => void }) {
+  const [extra, set] = useState('')
+  const [saving, wait] = useState(false)
+  const [failed, fail] = useState(false)
+  useUnsaved(!!extra.trim())
+  const bond = linkedSampleBond(ctx.data, recap)
+  const allowed = canSaveCallNote(ctx.data, recap)
+  const text = callSummary(recap)
+  const cancel = () => {
+    if (saving || (extra.trim() && !discard())) return
+    void ctx.log('Cancelled simulated call note', 'Recent calls', bond?.id)
+    done()
+  }
+  async function save() {
+    if (saving || !allowed || !bond) return
+    wait(true)
+    fail(false)
+    try {
+      const id = await ctx.save(
+        'note',
+        {
+          bondId: bond.id,
+          text: [text, extra.trim()].filter(Boolean).join('\n\n'),
+          tag: '',
+          pinned: false,
+        },
+        'Call note saved to ' + (bond.number || bond.caseNumber),
+      )
+      if (!id) return fail(true)
+      void ctx.log('Saved simulated call note', id, bond.id)
+      done(id)
+    } finally {
+      wait(false)
+    }
+  }
+  return (
+    <Layer label="Review call note" close={cancel}>
+      <div className="bs-top">
+        <h2>Review call note</h2>
+        <Close onClick={cancel} />
+      </div>
+      <div className="bs-pad phone-note">
+        {bond && allowed ? (
+          <>
+            <div>
+              <strong>
+                {bond.number || 'Unassigned bond'} · Case {bond.caseNumber}
+              </strong>
+              <p>
+                {bond.type} · {bond.office}
+              </p>
+            </div>
+            <div className="bs-info">{text}</div>
+            <label className="field">
+              Additional details (optional)
+              <textarea
+                rows={4}
+                maxLength={1500}
+                placeholder="Use fictional details only"
+                disabled={saving}
+                value={extra}
+                onChange={(e) => set(e.target.value)}
+              />
+            </label>
+            <small>
+              This adds the call summary and your details to the bond’s shared notes. It won’t schedule a
+              callback.
+            </small>
+          </>
+        ) : (
+          <p role="alert">This bond or your note access is no longer available.</p>
+        )}
+        {failed && (
+          <p className="danger" role="alert">
+            Unable to save. Check your access and the bond’s notes before trying again.
+          </p>
+        )}
+      </div>
+      <div className="bs-foot">
+        <button type="button" className="btn" disabled={saving} onClick={cancel}>
+          Cancel
+        </button>
+        <button type="button" className="btn primary" disabled={saving || !allowed} onClick={save}>
+          {saving ? 'Saving…' : 'Save call note'}
+        </button>
+      </div>
+    </Layer>
+  )
 }
 
 export function Phone(props: Props) {
   const { data, log } = props
-  const [formBusy, setFormBusy] = useState(false)
-  const busy = props.busy || formBusy
+  const [modal, setModal] = useState<'none' | 'record' | 'form'>('none')
+  const busy = props.busy || modal !== 'none'
   const [visible, show] = useState(false)
   const [query, search] = useState('')
   const [call, setCall] = useState<Call>()
   const [view, setView] = useState<PhoneView>('Incoming')
   const [dial, setDial] = useState('')
   const [recents, setRecents] = useState<Recap[]>([])
+  const [review, reviewCall] = useState<Recap>()
   const [outcome, setOutcome] = useState('Completed')
   const [transfer, setTransfer] = useState(false)
   const [bondSearch, setBondSearch] = useState('')
@@ -148,10 +210,8 @@ export function Phone(props: Props) {
   const context = useRef(props)
   const live = useRef<Call | undefined>(undefined)
   const generation = useRef(0)
-  const samples = useMemo(
-    () => findCallers(data, query).map((p) => ({ ...p, count: matches(data, p.phone).bonds.length })),
-    [data, query],
-  )
+  const directory = useMemo(() => callerDirectory(data), [data])
+  const samples = useMemo(() => findCallers(directory, query), [directory, query])
 
   useEffect(() => {
     context.current = props
@@ -159,13 +219,19 @@ export function Phone(props: Props) {
   // Invoice, party and reference editors may be mounted independently of the
   // main record drawer. Never displace one with an incoming call.
   useEffect(() => {
-    if (!call || !visible) return
-    const check = () => setFormBusy(formOpen())
+    if (!visible || (!call && !data.demo)) return
+    const check = () => {
+      const dialogs = document.querySelectorAll('[aria-modal="true"]')
+      if (!dialogs.length) setModal('none')
+      else if (dialogs.length === 1 && props.openBondId && !dialogs[0].querySelector('form'))
+        setModal('record')
+      else setModal('form')
+    }
     check()
     const observer = new MutationObserver(check)
     observer.observe(document.body, { childList: true, subtree: true })
     return () => observer.disconnect()
-  }, [call, visible])
+  }, [call, visible, data.demo, props.openBondId])
   useEffect(() => {
     if (!data.demo || !visible || !query.trim()) return
     const id = setTimeout(() => void context.current.log('Searched test callers', 'Sample directory'), 500)
@@ -293,6 +359,7 @@ export function Phone(props: Props) {
             at: Date.now(),
             duration,
             bondId: finished.selected,
+            partyIds: finished.partyIds,
             outcome: result,
             outbound: !!finished.outbound,
           },
@@ -482,6 +549,22 @@ export function Phone(props: Props) {
   }
   return (
     <>
+      {review && data.demo && !data.staging && (
+        <CallNote
+          ctx={props}
+          recap={review}
+          done={(noteId) => {
+            if (noteId) setRecents((old) => old.map((item) => (item === review ? { ...item, noteId } : item)))
+            reviewCall(undefined)
+            show(true)
+            requestAnimationFrame(() =>
+              panel.current
+                ?.querySelector<HTMLElement>('[aria-pressed="true"]')
+                ?.focus({ preventScroll: true }),
+            )
+          }}
+        />
+      )}
       <button
         type="button"
         ref={button}
@@ -692,7 +775,7 @@ export function Phone(props: Props) {
                   <>
                     <div className="phone-copy">
                       <strong>Simulate an incoming call</strong>
-                      <p>Choose a caller. A single match opens their bond.</p>
+                      <p>Choose a caller. A single contact with one bond opens automatically.</p>
                     </div>
                     <label className="phone-search">
                       <Search size={16} />
@@ -713,6 +796,7 @@ export function Phone(props: Props) {
                             <strong>{p.name}</strong>
                             <small>
                               {p.role} · {p.phone}
+                              {p.shared ? ' · Shared line' : ''}
                             </small>
                           </span>
                           <em>
@@ -779,7 +863,9 @@ export function Phone(props: Props) {
                     ) : (
                       <button
                         className="phone-example"
-                        onClick={() => setDial(samples[0]?.phone || findCallers(data, '')[0]?.phone || '')}
+                        onClick={() =>
+                          setDial(samples[0]?.phone || findCallers(directory, '')[0]?.phone || '')
+                        }
                       >
                         Use a sample contact
                       </button>
@@ -797,7 +883,8 @@ export function Phone(props: Props) {
                       <div className="phone-list phone-history">
                         {recents.map((r, i) => {
                           const DirIcon = r.outbound ? PhoneOutgoing : ArrowDownLeft
-                          const linked = data.bonds.find((b) => b.id === r.bondId)
+                          const linked = linkedSampleBond(data, r)
+                          const blocked = busy && (props.openBondId !== linked?.id || modal !== 'record')
                           return (
                             <div key={r.at + '-' + i} className="phone-recap">
                               <DirIcon size={16} />
@@ -824,6 +911,27 @@ export function Phone(props: Props) {
                                   >
                                     {linked.number || linked.caseNumber} <ArrowUpRight size={13} />
                                   </button>
+                                )}
+                                {linked && r.noteId && (
+                                  <small className="phone-saved" role="status">
+                                    Call note saved
+                                  </small>
+                                )}
+                                {linked && canSaveCallNote(data, r) && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={blocked}
+                                      onClick={() => {
+                                        reviewCall(r)
+                                        show(false)
+                                        void log('Reviewed simulated call note', r.outcome, linked.id)
+                                      }}
+                                    >
+                                      <NotebookPen size={14} /> Review call note
+                                    </button>
+                                    {blocked && <small>Close the open form to review this note.</small>}
+                                  </>
                                 )}
                               </div>
                               {normalized(r.number) && (

@@ -18,6 +18,7 @@ import {
 import { sampleDocuments, samplePdf, type SampleDocument, type Sheet } from './sampleDocuments'
 import type { Bond, Context } from './types'
 import { can } from './common'
+import { demoScans } from './scanFilters'
 
 type Props = { ctx: Context; bond: Bond }
 export type LocalPreview = { file: File; type: string }
@@ -341,7 +342,7 @@ export function SampleFiles({
   saving?: boolean
 }) {
   const files = useMemo(() => sampleDocuments(ctx.data, bond), [ctx.data, bond])
-  const staff = ctx.data.demo && !ctx.data.staging && (ctx.data.user.role === 'Staff' || !!ctx.data.access)
+  const staff = demoScans(ctx.data, bond) && can(ctx.data, 'files.read')
   const canSave = staff && can(ctx.data, 'files.upload') && !!saveExamples
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('')

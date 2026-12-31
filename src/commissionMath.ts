@@ -33,6 +33,7 @@ export const commissionDefaults = {
   groupBy: '',
   byCounty: false,
   employeeRates: false,
+  subagentRates: false,
   rate: '10',
   basis: 'Post Date',
   format: 'Standard',
@@ -201,6 +202,7 @@ export function buildCommissionReport(
   const cash = name === agent || name === payments
   const surety = name === payments
   const adjustments = surety && f.format === 'Adjustments'
+  const subagentRates = name === agent && f.subagentRates
   const employees = !cash && f.employeeRates ? employeeIndex(data.commissionRules ?? []) : undefined
   const basis = adjustments
     ? 'Post Date'
@@ -296,12 +298,22 @@ export function buildCommissionReport(
             'Check #',
             'Check date',
           ]
-        : ['Subagent', 'Underwriter', 'Invoice', 'Posted', 'Deposited', 'Entry']
+        : [
+            'Subagent',
+            'Underwriter',
+            'Invoice',
+            'Posted',
+            'Deposited',
+            'Entry',
+            ...(subagentRates ? ['Rate source'] : []),
+          ]
     method = adjustments
       ? 'Signed ledger adjustments use the posting date and the current surety share. Refund checks and return premiums are excluded. Adjustments cannot be assigned to checks.'
       : surety
         ? 'Each bond’s surety share applies to posted receipts. Paid requires both a check number and a check date.'
-        : 'The sample rate applies to receipts on posted invoices with a linked subagent.'
+        : subagentRates
+          ? 'Receipts use the subagent and commission rate currently saved on the bond. A blank rate uses the fallback. A saved zero stays at zero.'
+          : 'The sample rate applies to receipts on posted invoices with a linked subagent.'
     if (!adjustments) method += ' Reversals reduce the total on their own dates.'
     if (deposit) method += ' Receipts without a bank deposit date are excluded.'
     const seen = new Set<string>()
@@ -356,6 +368,7 @@ export function buildCommissionReport(
           ? [date(when), kind, status, check || '—', date(paid || '')]
           : [date(entry.date), date(entry.depositDate), kind]
         const writer = byWriter || !surety ? [b.underwriter || 'Unassigned'] : []
+        const bondRate = subagentRates ? b.subagentCommission : undefined
         add(
           b,
           byWriter ? b.underwriter : payee || '',
@@ -366,8 +379,9 @@ export function buildCommissionReport(
             ...(address ? principalDetails(books.parties.get(b.principal)) : []),
             invoice.number,
             ...extra,
+            ...(subagentRates ? [bondRate == null ? 'Fallback' : 'Bond'] : []),
           ],
-          flatCommission(entry.amount, surety ? (entry.checkPercent ?? b.suretyPercent) : rate),
+          flatCommission(entry.amount, surety ? (entry.checkPercent ?? b.suretyPercent) : (bondRate ?? rate)),
           surety ? status : undefined,
           entry.id,
         )
@@ -471,6 +485,7 @@ export function buildCommissionReport(
   }
   const amount = adjustments ? 'Sample share' : surety ? 'Sample payment' : 'Sample commission'
   const base = adjustments ? 'Adjustments' : cash ? 'Receipts' : employees ? 'Base' : 'Premium'
+  const rateSource = employees ? 'Employee rates' : subagentRates ? 'Bond subagent rates' : ''
   const scope = [
     'Sample',
     basis,
@@ -480,7 +495,7 @@ export function buildCommissionReport(
       ? 'Adjustments'
       : surety
         ? f.format + ' · ' + (f.status || 'All statuses')
-        : error || (employees ? 'Employee rates · ' + rate + '% fallback' : rate + '% rate'),
+        : error || (rateSource ? rateSource + ' · ' + rate + '% fallback' : rate + '% rate'),
   ].join(' · ')
   return {
     scope,

@@ -1,4 +1,7 @@
 import { matchesContact } from './partyDirectory'
+import { DeskDialog } from './DeskTools'
+import { billingDestination } from './bondResults'
+import { invoicePartyId } from './invoiceDefaults.mjs'
 import { findBondType, sameName, kindFields } from './maintenanceData'
 import { canEditParty } from './common'
 import { bondStatuses } from './codeTables'
@@ -6,6 +9,7 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type React
 import { createPortal } from 'react-dom'
 import {
   Archive,
+  Calculator,
   ArrowRight,
   ArrowUpRight,
   CalendarDays,
@@ -52,6 +56,8 @@ import type { DirectoryResults } from './Directory'
 import { accessHeaders, accountStatusFor, can, hasValue, mailTargets, officeNames } from './common'
 import { PrintPackage } from './PrintPackage'
 import { BondLedger } from './BondLedger'
+import { NoteBrowser, NoteRevisions } from './BondNotes'
+import { effectiveTerm, termTimeline } from './termHistory'
 import { SampleFiles } from './SampleFiles'
 import { downloadDocument, StaffScans, useStaffUploads } from './StaffScans'
 import { SampleTransaction } from './SampleTransaction'
@@ -61,8 +67,6 @@ import { ArchiveReview } from './BondArchive'
 import { ReportEmail } from './ReportActions'
 import { EWheel } from './EWheel'
 import { premiumInvoices, wheelCodes } from './wheelRules'
-import './records.css'
-import './bond-processing.css'
 
 const links = [
   ['principal', 'Principal'],
@@ -1090,9 +1094,13 @@ function HistoryList({ bondId, ctx }: { bondId: string; ctx: Context }) {
   const [error, setError] = useState(false)
   const [revision, setRevision] = useState(0)
   const [limit, setLimit] = useState(40)
-  const renewals = ctx.data.renewals
-    .filter((r) => r.bondId === bondId)
-    .sort((a, b) => b.date.localeCompare(a.date))
+  const bond = ctx.data.bonds.find((b) => b.id === bondId)
+  const demo = ctx.data.demo && !ctx.data.staging && !bond?.legacy
+  const timeline =
+    bond && events && demo ? termTimeline(bond, ctx.data.renewals, ctx.data.invoices, events) : []
+  const renewals = !demo
+    ? ctx.data.renewals.filter((r) => r.bondId === bondId).sort((a, b) => b.date.localeCompare(a.date))
+    : []
   useEffect(() => {
     const controller = new AbortController()
     setError(false)
@@ -1113,6 +1121,26 @@ function HistoryList({ bondId, ctx }: { bondId: string; ctx: Context }) {
   }
   return (
     <>
+      {!!timeline.length && (
+        <Section title="Effective term history" icon={<CalendarDays />}>
+          {timeline.map((term) => (
+            <div key={term.id} className="bs-transaction">
+              <div>
+                <strong>
+                  {term.kind} · {date(term.date)}
+                </strong>
+                <small>Effective term · {effectiveTerm(term)}</small>
+                {term.invoice && (
+                  <small>
+                    Invoice {term.invoice.number} · {term.invoice.status}
+                  </small>
+                )}
+              </div>
+              {term.premium !== undefined && <strong>{money(term.premium)}</strong>}
+            </div>
+          ))}
+        </Section>
+      )}
       {!!renewals.length && (
         <Section title="Renewals" icon={<CalendarDays />}>
           {renewals.map((r) => (
@@ -1644,7 +1672,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
   const [emailRequested, setEmailRequested] = useState(false)
   const [packet, setPacket] = useState(false)
   const [printing, setPrinting] = useState(false)
-  const [tool, setTool] = useState<'wheel' | 'invoice' | 'statement' | 'archive'>()
+  const [tool, setTool] = useState<'wheel' | 'invoice' | 'statement' | 'archive' | 'proration'>()
   const closeTool = () => setTool(undefined)
   const openTool = (key: NonNullable<typeof tool>, title: string) => {
     void log('Opened ' + title, nameOf(b), b.id)
@@ -1735,11 +1763,8 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
           ? 'No active E-Wheel codes'
           : '')) ||
     ''
-  const mailTo = b.mailTo === 'Default' || !b.mailTo ? 'Principal' : b.mailTo
-  const recipient = members.find((m) => m.role === mailTo)?.p
-  const email =
-    (mailTo === 'Other' ? b.otherRecipient : recipient?.inactive ? '' : recipient?.email)?.trim() || ''
-  const statementTo = /^[^ @]+@example\.(com|net|org|invalid)$/i.test(email) ? email : ''
+  const billingId = invoicePartyId(b)
+  const delivery = billingDestination(b, members.find((m) => m.p?.id === billingId)?.p)
   function startLifecycle() {
     setFlow(b)
     void log(b.status === 'Open' ? 'Started renewal' : 'Started issue', nameOf(b), b.id)
@@ -1845,58 +1870,66 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
       }
     >
       {!noteCount && <Empty>{source ? 'No notes here or in this import.' : 'No notes on this bond.'}</Empty>}
-      {(tab === 'Overview' ? notes.slice(0, 1) : notes).map((n) => (
-        <article key={n.id} className="bs-note">
-          <div className="bs-author">
-            {n.pinned && <Pin size={14} fill="currentColor" />}
-            <strong>{n.author || 'Unknown author'}</strong>
-            <small>{/^\d{4}-\d{2}-\d{2}$/.test(n.at) ? date(n.at) : stamp(n.at)}</small>
-            {n.legacyIndex !== undefined && !n.tag && <span className="badge">Imported</span>}
-            {n.tag && <span className="badge">{n.tag === 'eWheel' ? 'E-Wheel' : n.tag}</span>}
-            {canEditNotes && (
-              <div>
-                <button
-                  className="icon-btn"
-                  disabled={pinning}
-                  aria-label={n.pinned ? 'Unpin note' : 'Pin note'}
-                  title={n.pinned ? 'Unpin note' : 'Pin note'}
-                  onClick={() => pinNote(n)}
-                >
-                  <Pin size={15} fill={n.pinned ? 'currentColor' : 'none'} />
-                </button>
-                <button
-                  className="icon-btn"
-                  aria-label="Edit note"
-                  title="Edit note"
-                  onClick={() => {
-                    void log('Opened note editor', nameOf(b), b.id)
-                    setNote(n)
-                  }}
-                >
-                  <Pencil size={15} />
-                </button>
+      <NoteBrowser
+        key={b.id}
+        ctx={ctx}
+        notes={tab === 'Overview' ? notes.slice(0, 1) : notes}
+        enabled={sampleActions && tab === 'Notes'}
+      >
+        {(n) => (
+          <article key={n.id} className="bs-note">
+            <div className="bs-author">
+              {n.pinned && <Pin size={14} fill="currentColor" />}
+              <strong>{n.author || 'Unknown author'}</strong>
+              <small>{/^\d{4}-\d{2}-\d{2}$/.test(n.at) ? date(n.at) : stamp(n.at)}</small>
+              {n.legacyIndex !== undefined && !n.tag && <span className="badge">Imported</span>}
+              {n.tag && <span className="badge">{n.tag === 'eWheel' ? 'E-Wheel' : n.tag}</span>}
+              {canEditNotes && (
+                <div>
+                  <button
+                    className="icon-btn"
+                    disabled={pinning}
+                    aria-label={n.pinned ? 'Unpin note' : 'Pin note'}
+                    title={n.pinned ? 'Unpin note' : 'Pin note'}
+                    onClick={() => pinNote(n)}
+                  >
+                    <Pin size={15} fill={n.pinned ? 'currentColor' : 'none'} />
+                  </button>
+                  <button
+                    className="icon-btn"
+                    aria-label="Edit note"
+                    title="Edit note"
+                    onClick={() => {
+                      void log('Opened note editor', nameOf(b), b.id)
+                      setNote(n)
+                    }}
+                  >
+                    <Pencil size={15} />
+                  </button>
+                </div>
+              )}
+            </div>
+            <p className={tab === 'Overview' ? 'bs-clamp' : ''}>{n.text}</p>
+            {sampleActions && canEditNotes && tab === 'Notes' && (
+              <div className="bp-tag-actions">
+                {tags.map((tag) => (
+                  <button
+                    key={tag}
+                    className="btn small"
+                    disabled={pinning}
+                    aria-pressed={n.tag === tag}
+                    onClick={() => toggleNoteTag(n, tag)}
+                  >
+                    {n.tag === tag ? 'Remove ' : 'Mark as '}
+                    {tag === 'eWheel' ? 'E-Wheel' : 'cash receipt'}
+                  </button>
+                ))}
               </div>
             )}
-          </div>
-          <p className={tab === 'Overview' ? 'bs-clamp' : ''}>{n.text}</p>
-          {sampleActions && canEditNotes && tab === 'Notes' && (
-            <div className="bp-tag-actions">
-              {tags.map((tag) => (
-                <button
-                  key={tag}
-                  className="btn small"
-                  disabled={pinning}
-                  aria-pressed={n.tag === tag}
-                  onClick={() => toggleNoteTag(n, tag)}
-                >
-                  {n.tag === tag ? 'Remove ' : 'Mark as '}
-                  {tag === 'eWheel' ? 'E-Wheel' : 'cash receipt'}
-                </button>
-              ))}
-            </div>
-          )}
-        </article>
-      ))}
+            {sampleActions && canViewHistory && tab === 'Notes' && <NoteRevisions ctx={ctx} note={n} />}
+          </article>
+        )}
+      </NoteBrowser>
       {noteCount > 0 && tab === 'Overview' && (
         <button className="bs-link" onClick={() => show('Notes')}>
           View notes ({noteCount}) <ArrowRight size={14} />
@@ -1959,9 +1992,14 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                 'Email statement',
                 <Mail />,
                 () => openTool('statement', 'statement email'),
-                !posted.length ? 'Needs a posted invoice' : '',
+                !posted.length ? 'Needs a posted invoice' : delivery.reason,
               ],
               canViewBilling && ['E-Wheel', <RefreshCw />, () => openTool('wheel', 'E-Wheel'), wheelReason],
+              canViewBilling && [
+                'Proration calculator',
+                <Calculator />,
+                () => openTool('proration', 'proration calculator'),
+              ],
               samples > 0 && [
                 'Print package',
                 <FileText />,
@@ -2012,6 +2050,9 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
       {tool === 'archive' && canArchive && (
         <ArchiveReview ctx={ctx} bond={b} close={closeTool} done={close} />
       )}
+      {tool === 'proration' && sampleActions && canViewBilling && (
+        <DeskDialog ctx={ctx} mode="proration" bond={b} close={closeTool} />
+      )}
       {tool === 'wheel' && sampleActions && canViewBilling && (
         <Layer label="E-Wheel" close={closeTool}>
           <div className="bs-top">
@@ -2026,10 +2067,10 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
           <EWheel ctx={ctx} b={b} close={closeTool} />
         </Layer>
       )}
-      {tool === 'statement' && statement && (
+      {tool === 'statement' && statement && !delivery.reason && (
         <Modal
           title="Email statement"
-          subtitle={nameOf(b) + ' · ' + mailTo + ' · Demo only'}
+          subtitle={nameOf(b) + ' · ' + delivery.name + ' · Demo only'}
           close={closeTool}
         >
           <ReportEmail
@@ -2038,7 +2079,7 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
             scope={b.office + ' · ' + date(today())}
             count={posted.length}
             total={money(outstanding / 100) + ' balance'}
-            statement={{ bondId: b.id, recipient: statementTo, preview: statement }}
+            statement={{ bondId: b.id, recipient: delivery.email, preview: statement }}
             close={closeTool}
           />
         </Modal>
@@ -2344,7 +2385,14 @@ function BondDetails({ ctx, b, edit }: { ctx: PanelProps; b: Bond; edit: (duplic
                           .reduce((n, e) => n + Math.round(e.amount * 100), 0)
                         return (
                           <tr key={i.id}>
-                            <td>{i.number}</td>
+                            <td>
+                              {i.number}
+                              {i.termSnapshot && (
+                                <small>
+                                  {i.termSnapshot.kind} term · {effectiveTerm(i.termSnapshot)}
+                                </small>
+                              )}
+                            </td>
                             <td>{date(i.due)}</td>
                             <td>{money(i.amount)}</td>
                             {i.status === 'Draft' ? (

@@ -1,6 +1,6 @@
 import { invoiceEmails } from './partyDirectory.ts'
 import type { Bill } from './Finance'
-import type { Bond, Data } from './types'
+import type { Bond, Data, Party } from './types'
 import { invoiceSettings } from './officeTypes.ts'
 
 // Directory has already applied its search criteria and ordering. Retain that
@@ -9,7 +9,7 @@ export function sampleResults(rows: Bond[], office: string) {
   return rows.filter((b) => !b.legacy && (!office || b.office === office))
 }
 
-function destination({ bond, recipient, invoice, balance }: Bill) {
+export function billingDestination(bond: Bond, recipient?: Party) {
   const other = bond.mailTo === 'Other'
   const recipients = other ? [bond.otherRecipient?.trim().toLowerCase() || ''] : invoiceEmails(recipient)
   const email = recipients.join(', ')
@@ -17,12 +17,8 @@ function destination({ bond, recipient, invoice, balance }: Bill) {
   // Match the invoice batch simulator's example-domain policy. Never infer an
   // address from an unrelated contact when the chosen billing party is absent.
   let reason = ''
-  if (invoice.status !== 'Posted') reason = 'Draft'
-  else if (balance < 0) reason = 'Credit balance'
-  else if (balance === 0) reason = 'Paid in full'
-  else if (bond.flags.includes('No invoice')) reason = 'Invoicing disabled'
-  else if (!other && !recipient) reason = 'Missing recipient'
-  else if (!other && recipient?.inactive) reason = 'Inactive recipient'
+  if (!other && !recipient) reason = 'Missing recipient'
+  else if (!other && (recipient?.inactive || recipient?.archive)) reason = 'Inactive recipient'
   else if (!other && recipient?.invoiceMail && !recipient.invoiceEmail) reason = 'Mail only'
   else if (!email || !email.includes('@')) reason = 'Missing email'
   else if (
@@ -30,7 +26,22 @@ function destination({ bond, recipient, invoice, balance }: Bill) {
   )
     reason = 'Use a sample address'
 
-  return { name, email, reason }
+  return { name, email: reason ? '' : email, reason }
+}
+
+function destination({ bond, recipient, invoice, balance }: Bill) {
+  const delivery = billingDestination(bond, recipient)
+  const reason =
+    invoice.status !== 'Posted'
+      ? 'Draft'
+      : balance < 0
+        ? 'Credit balance'
+        : balance === 0
+          ? 'Paid in full'
+          : bond.flags.includes('No invoice')
+            ? 'Invoicing disabled'
+            : delivery.reason
+  return { ...delivery, reason }
 }
 
 export function invoicePlan(bonds: Bond[], bills: Bill[], offices?: Data['officePrint']) {

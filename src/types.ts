@@ -138,7 +138,16 @@ export type Note = {
   pinned: boolean
   tag: string
 }
+export type TermSnapshot = {
+  id: string
+  kind: 'Issue' | 'Renewal'
+  date: string
+  effective: string
+  anniversary: string
+  premium: number
+}
 export type Invoice = {
+  termSnapshot?: TermSnapshot
   ledgerCode?: string
   id: string
   bondId: string
@@ -148,6 +157,7 @@ export type Invoice = {
   issued: string
   description: string
   status: 'Draft' | 'Posted'
+  updatedAt?: string
   batch: string
 }
 export type Entry = {
@@ -248,6 +258,10 @@ export type Reference = {
   inactive?: boolean
 }
 export type DocumentMeta = {
+  caption?: string
+  category?: string
+  documentDate?: string
+  updatedAt?: string
   id: string
   bondId: string
   name: string
@@ -285,6 +299,7 @@ export type Data = {
   access?: Access
   staging?: boolean
   renewals: {
+    termSnapshot?: TermSnapshot
     id: string
     bondId: string
     date: string

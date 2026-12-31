@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { sampleResults, invoicePlan, emailGroups } from '../src/bondResults.ts'
+import { sampleResults, invoicePlan, emailGroups, billingDestination } from '../src/bondResults.ts'
 
 const local = { id: 'b1', office: 'Los Angeles', mailTo: 'Attorney', flags: [] }
 const second = { ...local, id: 'b2' }
@@ -34,6 +34,29 @@ test('print and email keep every matching page in sort order and exclude other o
   )
   assert.equal(plan.skipped.length, 0)
   assert.equal(plan.noInvoices, 0)
+})
+
+test('statement and simulated QuickBooks delivery use billing preferences without a primary-email bypass', () => {
+  const contact = {
+    ...lawyer,
+    invoiceEmail: true,
+    invoiceRecipients: ['one@example.org', 'TWO@example.net', 'one@example.org'],
+  }
+  assert.equal(billingDestination(local, contact).email, 'one@example.org, two@example.net')
+  assert.equal(
+    billingDestination({ ...local, mailTo: 'Other', otherRecipient: 'other@example.org' }, contact).email,
+    'other@example.org',
+  )
+  for (const override of [
+    { invoiceEmail: false, invoiceMail: true },
+    { inactive: true },
+    { archive: {} },
+    { invoiceRecipients: ['one@example.org', 'wrong@invalid.invalid'] },
+  ]) {
+    const to = billingDestination(local, { ...contact, ...override })
+    assert.ok(to.reason)
+    assert.equal(to.email, '')
+  }
 })
 
 test('eligibility uses the actual billing party, a sample address and an unpaid posted balance', () => {

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { billingDestination } from './bondResults'
 import {
   AlertCircle,
   ArrowLeft,
@@ -104,7 +105,13 @@ export function QuickBooks({ ctx, scope, bills, initialId, back, close }: Props)
   const sentTab = tab === 'Outbox'
   const queue = sentTab ? outbox : bills
   const matches = queue.filter((b) =>
-    [b.invoice.number, b.bond.number, b.recipient?.name, b.recipient?.email, invoices.get(b.invoice.id)?.ref]
+    [
+      b.invoice.number,
+      b.bond.number,
+      b.recipient?.name,
+      billingDestination(b.bond, b.recipient).email,
+      invoices.get(b.invoice.id)?.ref,
+    ]
       .join(' ')
       .toLowerCase()
       .includes(query.trim().toLowerCase()),
@@ -119,6 +126,7 @@ export function QuickBooks({ ctx, scope, bills, initialId, back, close }: Props)
   const payment = amount ?? ((copy?.remaining ?? 0) / 100).toFixed(2)
   const customer = bill?.recipient && customers.get(bill.recipient.id)
   const issue = bill && blocked(bill, session)
+  const destination = bill && billingDestination(bill.bond, bill.recipient)
   const synced = bills.filter((b) => invoices.has(b.invoice.id)).length
   const open = bills.filter((b) => state(b, session) === 'Reconcile').length
 
@@ -185,9 +193,9 @@ export function QuickBooks({ ctx, scope, bills, initialId, back, close }: Props)
   }
   function send() {
     if (!copy || issue || !connected || copy.sent || !copy.remaining) return
-    const address = bill.recipient?.email || ''
-    if (!/^[\w.+-]+@example\.(?:com|org|net|invalid)$/i.test(address))
-      return event('Email blocked', 'Choose a sample billing contact with an example email address.', true)
+    if (!destination || destination.reason)
+      return event('Email blocked', destination?.reason || 'Missing billing recipient', true)
+    const address = destination.email
     setCopy({ ...copy, sent: { at: Date.now(), address, amount: copy.remaining } })
     event('Simulated email', copy.ref + ' saved to the demo outbox. No email was sent.')
   }
@@ -346,7 +354,9 @@ export function QuickBooks({ ctx, scope, bills, initialId, back, close }: Props)
               <div>
                 <small>Bill to · {bill.bond.mailTo || 'Principal'}</small>
                 <strong>{bill.recipient?.name || 'Unassigned'}</strong>
-                <small>{bill.recipient?.email}</small>
+                <small>
+                  {destination?.reason ? 'Email unavailable · ' + destination.reason : destination?.email}
+                </small>
               </div>
               {customer ? (
                 <span className="qb-ok">
@@ -391,7 +401,7 @@ export function QuickBooks({ ctx, scope, bills, initialId, back, close }: Props)
               </button>
               <button
                 className="btn"
-                disabled={!connected || !!issue || !copy?.remaining || !!copy?.sent}
+                disabled={!connected || !!issue || !!destination?.reason || !copy?.remaining || !!copy?.sent}
                 onClick={send}
               >
                 {copy?.sent ? <Check /> : <Send />}

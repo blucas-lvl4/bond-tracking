@@ -1,4 +1,15 @@
 {
+  "scanCategories": [
+    "Application",
+    "Issued bond",
+    "Underwriting",
+    "Renewal",
+    "Invoice",
+    "Correspondence",
+    "Court filing",
+    "Collateral",
+    "Other"
+  ],
   "accountStatuses": [
     "Due Now",
     "1st Reminder",

@@ -364,3 +364,34 @@
     display: none;
   }
 }
+
+.phone-note {
+  display: grid;
+  gap: 15px;
+  overflow-wrap: anywhere;
+}
+.phone-note .bs-info {
+  white-space: pre-wrap;
+}
+.phone-note p,
+.phone-note small {
+  margin: 3px 0 0;
+  color: var(--secondary);
+}
+.phone-note p[role='alert'] {
+  color: var(--red);
+}
+.phone-note textarea {
+  resize: vertical;
+  min-height: 95px;
+}
+.phone-list .phone-recap .phone-saved {
+  color: var(--green);
+}
+.phone-list .phone-recap > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.phone-list .phone-recap > div button:disabled {
+  color: var(--muted);
+}

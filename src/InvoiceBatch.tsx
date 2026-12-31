@@ -1,4 +1,5 @@
 import { invoicePlan, emailGroups } from './bondResults'
+import { rememberRun, reviewRuns, type InvoiceRun } from './invoiceRuns'
 import { delivery } from './partyDirectory'
 import { useState } from 'react'
 import { Mail, Printer } from 'lucide-react'
@@ -7,6 +8,16 @@ import type { Context } from './types'
 import { date, iso } from './common'
 
 const countLabel = (n: number, noun: string) => n + ' ' + noun + (n === 1 ? '' : 's')
+let tabRuns: InvoiceRun[] = []
+function runLabel(run: ReturnType<typeof reviewRuns>[number]) {
+  return [
+    '#' + run.id,
+    new Date(run.at).toLocaleString(),
+    run.batch,
+    run.kind,
+    countLabel(run.rows.length, 'invoice'),
+  ].join(' · ')
+}
 const money = (cents: number) => (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' })
 function Summary({ bills, scope }: { bills: Bill[]; scope: string }) {
   return (
@@ -54,7 +65,7 @@ type Props = {
   ctx: Context
   bills: Bill[]
   scope: string
-  printInvoices: (bills: Bill[]) => void
+  printInvoices: (bills: Bill[]) => boolean
   print: (node: React.ReactNode, target: string) => Promise<void>
   close: () => void
 }
@@ -64,13 +75,32 @@ export function InvoiceBatch({ ctx, bills, scope, printInvoices, print, close }:
   const [unpaid, filter] = useState(true)
   const [sent, setSent] = useState('')
   const [busy, setBusy] = useState(false)
+  const [history, setHistory] = useState(tabRuns)
+  const [runId, selectRun] = useState(0)
+  const previous = reviewRuns(history, ctx, bills)
+  const run = previous.find((item) => item.id === runId)
+  const source = runId ? (run?.rows ?? []) : bills
+  function review(id: number) {
+    const selected = previous.find((item) => item.id === id)
+    selectRun(id)
+    choose('')
+    period('')
+    filter(selected?.outstanding ?? true)
+    if (selected) void ctx.log('Reviewed previous invoice batch', runLabel(selected))
+    else void ctx.log('Returned to current invoice batch', scope)
+  }
+  function remember(kind: InvoiceRun['kind'], invoices: Bill[]) {
+    tabRuns = rememberRun(tabRuns, ctx, kind, invoices, unpaid)
+    setHistory(tabRuns)
+    if (runId && !tabRuns.some((item) => item.id === runId)) selectRun(tabRuns[0].id)
+  }
   const names = new Map(
-    bills.map((b) => [
+    source.map((b) => [
       b.recipient?.id || b.bond.otherRecipient || 'other',
       b.recipient?.name || b.bond.otherRecipient || 'Unassigned',
     ]),
   )
-  const rows = bills.filter(
+  const rows = source.filter(
     (b) =>
       (!unpaid || b.balance > 0) &&
       (!month || b.invoice.issued.startsWith(month)) &&
@@ -87,9 +117,21 @@ export function InvoiceBatch({ ctx, bills, scope, printInvoices, print, close }:
   const details = new Map(
     [...addresses.eligible, ...addresses.skipped].map((b) => [b.invoice.id, b.reason || b.email]),
   )
-  const title = [scope, month, names.get(recipient), unpaid ? 'Outstanding' : 'All posted']
+  const title = [
+    scope,
+    run && 'Run #' + run.id,
+    month,
+    names.get(recipient),
+    unpaid ? 'Outstanding' : 'All posted',
+  ]
     .filter(Boolean)
     .join(' · ')
+  function requestPrint() {
+    if (!printInvoices(rows)) return
+    remember('Print request', rows)
+    if (run)
+      void ctx.log('Requested invoice batch reprint', runLabel(run) + ' · ' + rows.length + ' selected')
+  }
   async function simulate() {
     if (busy || !groups.length) return
     setBusy(true)
@@ -97,14 +139,17 @@ export function InvoiceBatch({ ctx, bills, scope, printInvoices, print, close }:
       const all = addresses.eligible
       for (let i = 0; i < all.length; i += 8) {
         await ctx.log(
-          'Simulated batch invoice email',
-          all
-            .slice(i, i + 8)
-            .map((b) => b.invoice.number)
-            .join(', ')
-            .slice(0, 4000),
+          run ? 'Simulated batch invoice resend' : 'Simulated batch invoice email',
+          (
+            (run ? 'Run #' + run.id + ' · ' : '') +
+            all
+              .slice(i, i + 8)
+              .map((b) => b.invoice.number)
+              .join(', ')
+          ).slice(0, 4000),
         )
       }
+      remember('Simulated email', all)
       setSent(
         'Simulated ' +
           countLabel(groups.length, 'email') +
@@ -120,6 +165,27 @@ export function InvoiceBatch({ ctx, bills, scope, printInvoices, print, close }:
     <>
       <div className="dialog-body">
         <div className="fin-form" onChange={() => setSent('')}>
+          <label className="field fin-wide">
+            Previous runs
+            <select
+              disabled={busy || (!runId && !previous.length)}
+              value={runId}
+              onChange={(e) => review(Number(e.target.value))}
+            >
+              <option value={0}>Current invoices</option>
+              {runId > 0 && !run && <option value={runId}>Run unavailable in this view</option>}
+              {previous.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {runLabel(item)}
+                </option>
+              ))}
+            </select>
+            <small className="muted">
+              Print requests and simulated emails stay in this tab and clear on refresh. Only invoices
+              matching the current filters appear.
+              {run && ' Review current recipients and balances before continuing.'}
+            </small>
+          </label>
           <label className="field">
             Billing recipient
             <select disabled={busy} value={recipient} onChange={(e) => choose(e.target.value)}>
@@ -205,8 +271,8 @@ export function InvoiceBatch({ ctx, bills, scope, printInvoices, print, close }:
         >
           <Printer /> Summary
         </button>
-        <button className="btn small" disabled={!rows.length || busy} onClick={() => printInvoices(rows)}>
-          <Printer /> Print invoices
+        <button className="btn small" disabled={!rows.length || busy} onClick={requestPrint}>
+          <Printer /> {run ? 'Reprint invoices' : 'Print invoices'}
         </button>
         <button
           className="btn primary small"
@@ -214,7 +280,7 @@ export function InvoiceBatch({ ctx, bills, scope, printInvoices, print, close }:
           onClick={() => void simulate()}
         >
           <Mail />
-          {busy ? 'Simulating…' : sent ? 'Simulate resend' : 'Simulate email'}
+          {busy ? 'Simulating…' : sent || run ? 'Simulate resend' : 'Simulate email'}
         </button>
       </footer>
     </>

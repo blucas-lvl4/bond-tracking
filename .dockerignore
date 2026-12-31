@@ -9,6 +9,8 @@
 !src/
 !src/demo-options.json
 !src/permissions.json
+!src/invoiceDefaults.mjs
+!src/invoiceDefaults.d.mts
 !src/*.ts
 !src/*.tsx
 !src/*.css

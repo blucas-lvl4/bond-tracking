@@ -14,6 +14,20 @@ See [System administration](administration.md) to manage sample profiles, roles,
 4. Choose **Issue bond**, review the date and draft amount, and confirm. Choose **Renew bond** to extend the anniversary. The ledger shows separate draft invoices unless invoicing is disabled. Post a draft in Invoices and record a sample receipt in Accounting to change the internal balance. The separate QuickBooks simulation only updates its own tab's simulated balances.
 5. Check **History**, refresh and reopen the bond. All saved records, attachments and server audit events persist across sessions. See the walkthrough below for the read-only projections and other simulations.
 
+## Overview and everyday workflows
+
+1. Open **Overview → Recently viewed** after opening several bonds. The list uses up to 20 distinct records for the current login and profile, filtered by current office access. People sharing the same login and profile share this list. **Recent activity** still shows workspace activity.
+2. Choose **Premium calculator → Use example → Calculate premium** to see a fictional $600 result on $50,000. With rate access, select a class and type to compare configured sureties. A company’s own state-specific rates require choosing the state. The example is separate from configured prices. Dashboard calculations make no bond changes.
+3. In **Proration calculator**, try a reduction, cancellation or additional charge. Enter full-term premiums, dates and payments. Compare the change in premium with the balance after payments. You can also start from a bond’s **Actions** menu and confirm its suggested dates. The calculator never issues a credit or posts a charge.
+4. In **Quick search**, combine a phrase with bond number, case number, class, office, status and account status. Exact identifiers rank first. Choose **Find** to continue in the full list with the same filters or **Display all** to clear them. The list reevaluates the filters when the data changes.
+5. Under **Files**, save an example application to a sample bond. Edit its scan details to add a caption, category and document date. Search by caption in Quick search. Filter saved files on the bond and review selected files, including any hidden by filters, before simulating an email. The original bytes and filename stay fixed.
+6. Under **Notes**, filter by text, author or tag. With audit access, **Note history** shows recorded revisions. Under **History**, check the effective dates, premium and linked invoice captured on a new issue or renewal. Older records can have missing dates.
+7. In **Softphone**, choose a single-bond caller and answer the simulation. Choose an outcome and end the call. Eligible editors can use **Recent → Review call note** to verify the bond and explicitly save a note. This does not schedule a callback. For multiple matches, choose the bond first.
+8. Under **Invoices → Batch review**, try a simulated email. **Previous runs** lists up to 20 recent print requests and email simulations in this browser tab. Reprinting or simulating a resend uses current permissions, visible invoices, balances and billing contacts. Refreshing clears the run picker. Audit events persist.
+9. Under **Reports → Subagent commissions**, try **Use subagent rates from bonds**. Review the rate source for each row. Saved zero rates remain zero and missing rates use the fallback.
+
+The [Bond Services review guide](bond-services-review.md) covers open questions for staff before rollout.
+
 ## Maintenance walkthrough
 
 Open **Maintenance** in the editable demo. These shared settings apply across offices. Users with a sample profile need all-office access and the matching Maintenance permission to edit each directory. Use only fictional entries and logos.

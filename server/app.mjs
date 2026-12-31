@@ -48,6 +48,7 @@ const demoActions = new Set([
   'issue',
   'renew',
   'document',
+  'scanlabel',
   'invoice',
   'entry',
   'receipts',
@@ -236,6 +237,11 @@ export function app(primary, authenticate, dist = 'dist', editor) {
       if (route === '/api/recent') {
         const office = url.searchParams.get('office') || ''
         check(office.length <= 120, 'Invalid office.')
+        if (url.searchParams.get('viewed') === '1') {
+          const records = store.viewedBonds(user, office)
+          store.audit(user, 'Viewed recent bonds', office || 'All offices')
+          return json(res, 200, records)
+        }
         store.audit(user, 'Viewed recent activity', office || 'All offices')
         return json(res, 200, profileRecent(store, user.access, office))
       }

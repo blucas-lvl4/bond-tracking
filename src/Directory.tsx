@@ -41,6 +41,8 @@ import {
 import { BondResultActions } from './BondResults.tsx'
 import permissions from './permissions.json'
 import { bondStatuses } from './codeTables'
+import { bondQuery } from './quickSearch'
+import { accountingEvents, adminEvents, matchesAuditCategory } from './auditCategories'
 import './directory.css'
 
 export function Dialog({
@@ -114,6 +116,7 @@ export type DirectoryResults = { ids: string[]; goTo: (position: number) => void
 type DirectoryProps = Context & {
   renewals: boolean
   index: Index
+  initialFilters?: Filters
   segment?: Segment
   clearSegment: () => void
   changeOffice: (name: string) => void
@@ -256,7 +259,7 @@ export function Directory(props: DirectoryProps) {
     newBond,
   } = props
   const billing = can(data, 'billing.read')
-  const [filter, set] = useState<Filters>({})
+  const [filter, set] = useState<Filters>(props.initialFilters ?? {})
   const [group, chooseGroup] = useState(0)
   const filterButton = useRef<HTMLButtonElement>(null)
   const search = useMemo(() => (data.demo && !data.staging ? demoSearch(data, index) : null), [data, index])
@@ -315,6 +318,7 @@ export function Directory(props: DirectoryProps) {
     'Filtered ' + (renewals ? 'renewals' : 'bonds'),
     keys.map((k) => (search && !toolbarKeys.has(k) ? k : k + '=' + filter[k])).join(', '),
   )
+  const query = bondQuery(filter, index.keywords)
   const rows = data.bonds
     .filter((b) => {
       if (office && b.office !== office) return false
@@ -328,12 +332,7 @@ export function Directory(props: DirectoryProps) {
       if (test && !test(b, bal)) return false
       return standard.every((k) => {
         const v = filter[k]
-        if (k === 'query')
-          return v
-            .trim()
-            .toLowerCase()
-            .split(/\s+/)
-            .every((s) => index.keywords.get(b.id)?.includes(s))
+        if (k === 'query') return query.matches(b)
         if (k === 'from' || k === 'to') {
           const day = b[(filter.when || 'issued') as keyof Bond]
           return typeof day === 'string' && !!day && (k === 'from' ? day >= v : day <= v)
@@ -347,7 +346,11 @@ export function Directory(props: DirectoryProps) {
         return b[k as keyof Bond] === v
       })
     })
-    .sort((a, b) => dir * String(a[sort]).localeCompare(String(b[sort]), 'en', { numeric: true }))
+    .sort(
+      sort === 'updatedAt'
+        ? query.compare
+        : (a, b) => dir * String(a[sort]).localeCompare(String(b[sort]), 'en', { numeric: true }),
+    )
   const pageNo = Math.min(page, Math.max(0, Math.ceil(rows.length / 20) - 1))
   const valued = rows.filter((b) => hasValue(b, 'amount'))
   const principal = (b: Bond) => index.parties.get(b.principal)?.name || '—'
@@ -790,21 +793,6 @@ export function Directory(props: DirectoryProps) {
 type Event = Audit
 const display = (v: unknown) =>
   typeof v === 'object' && v ? JSON.stringify(v) : v == null || v === '' ? '—' : String(v)
-const adminEvents = ['adminuser', 'adminrole', 'adminoffice', 'admincode']
-const accountingEvents = ['entry', 'invoice', 'receiptInfo', 'receiptBatch', 'bulkArchive']
-function matchesAuditCategory(event: Event, category: string) {
-  if (!category) return true
-  if (category === 'access') return adminEvents.includes(event.entity)
-  if (category === 'reporting')
-    return (
-      /\breports?\b|special notice date|surety checks?/i.test(event.action) ||
-      (event.action === 'Print requested' && event.target.startsWith('Report · '))
-    )
-  if (category === 'accounting') return accountingEvents.includes(event.entity)
-  if (category === 'uploads')
-    return event.entity === 'bulkArchive' || (event.source === 'server' && event.action === 'Posted Bulk CR')
-  return event.entity === category
-}
 function displayChange(data: Data, event: Event, field: string, value: unknown) {
   if (!data.admin || !adminEvents.includes(event.entity) || value == null) return display(value)
   const choices =
@@ -973,6 +961,16 @@ function AuditEvents({ openBond, log, data, accessHistory }: AuditContext) {
               }}
             >
               <option value="">All activity</option>
+              {(!data.access || can(data, 'system.manage')) && (
+                <>
+                  <option value="maintenance">Maintenance</option>
+                  <option value="parties">Bond parties</option>
+                  <option value="phone">Softphone and calls</option>
+                  {data.demo && !data.staging && can(data, 'billing.read') && (
+                    <option value="quickbooks">QuickBooks demo</option>
+                  )}
+                </>
+              )}
               {can(data, 'billing.read') && (
                 <>
                   <option value="accounting">Accounting</option>

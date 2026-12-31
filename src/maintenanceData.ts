@@ -94,24 +94,32 @@ export function matchesReference(r: Reference, query: string) {
   return term.split(/\s+/).every((t) => fields.includes(t))
 }
 // UI hints come only from the current workspace. The server checks every dependency.
+export function officeNameLock(data: Data, office: string, bonds: number) {
+  if (bonds)
+    return bonds.toLocaleString() + (bonds === 1 ? ' bond references' : ' bonds reference') + ' this office.'
+  if (data.archivedBonds?.some((b) => b.office === office)) return 'An archived bond references this office.'
+  const assigned = (s: Reference) => s.kind === 'Surety' && s.agencyCodes?.some((a) => a.office === office)
+  if (data.references.some(assigned))
+    return 'Remove the linked surety agency code before renaming this office.'
+  if (data.archivedReferences?.some(assigned)) return 'An archived surety has an agency code for this office.'
+  return ''
+}
 export function usedBy(data: Data, r: Reference) {
   if (r.kind === 'Court' && data.admin?.users.some((u) => u.profile?.courts.some((c) => c.courtId === r.id)))
     return 'an employee court assignment'
   if (r.kind === 'Surety' && data.admin?.users.some((u) => u.profile?.nonBSSuretyId === r.id))
     return 'an employee profile'
   if (r.kind === 'Bond type') {
+    if (data.archivedBonds?.some((b) => sameName(b.type, r.name))) return 'an archived bond'
     const match = (row: { category: string; type: string }) =>
       !!row.type && sameName(row.type, r.name) && sameName(row.category, r.category)
     if (data.admin?.offices.some((o) => o.settings?.paymentRecommendations.some(match)))
       return 'an office payment recommendation'
-    if (
-      data.references.some(
-        (s) =>
-          s.kind === 'Surety' &&
-          (s.rateCards?.some(match) || s.commissions?.some(match) || s.discounts?.some(match)),
-      )
-    )
-      return 'a surety rule'
+    const linked = (s: Reference) =>
+      s.kind === 'Surety' &&
+      (s.rateCards?.some(match) || s.commissions?.some(match) || s.discounts?.some(match))
+    if (data.references.some(linked)) return 'a surety rule'
+    if (data.archivedReferences?.some(linked)) return 'a rule on an archived surety'
   }
   return ''
 }

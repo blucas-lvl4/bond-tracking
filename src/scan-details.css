@@ -1,0 +1,65 @@
+.sd-file {
+  display: block;
+  overflow-wrap: anywhere;
+  margin-top: 4px;
+}
+.sd-search {
+  display: grid;
+  gap: 10px;
+}
+.sd-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(128px, 27%) auto;
+  gap: 8px;
+}
+.sd-tools .bs-search {
+  width: 100%;
+  min-width: 0;
+}
+.bs-window .sd-tools :is(input[type='search'], select) {
+  font-size: 13px;
+}
+.sd-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sd-status button {
+  font-size: 12px;
+}
+.sf-stored .sf-preview {
+  min-width: 0;
+}
+.sf-stored .sf-preview .sd-caption {
+  color: var(--secondary);
+  font-size: 13px;
+}
+.sf-stored .sf-preview .sd-meta {
+  color: var(--accent);
+}
+.sf-stored .sd-hidden {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--secondary);
+}
+@media (max-width: 620px) {
+  .sd-tools {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .sd-tools .bs-search {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 430px) {
+  .sf-stored .sf-saved-icon {
+    display: none;
+  }
+  .sf-stored .sf-row {
+    gap: 5px;
+  }
+}

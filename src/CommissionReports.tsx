@@ -26,6 +26,7 @@ export function CommissionFilters({
   choices: { field: Field; options: string[] }[]
 }) {
   const adjustments = name === payments && filters.format === 'Adjustments'
+  const useSavedRates = name === agent ? filters.subagentRates : filters.employeeRates
   return (
     <>
       {name === sales && (
@@ -91,7 +92,7 @@ export function CommissionFilters({
         )
       ) : (
         <label className="field">
-          {filters.employeeRates && name !== agent ? 'Fallback rate (%)' : 'Sample rate (%)'}
+          {useSavedRates ? 'Fallback rate (%)' : 'Sample rate (%)'}
           <input
             type="number"
             min="0"
@@ -103,14 +104,16 @@ export function CommissionFilters({
           />
         </label>
       )}
-      {name !== agent && name !== payments && (
+      {name !== payments && (
         <label className="commission-check">
           <input
             type="checkbox"
-            checked={filters.employeeRates}
-            onChange={(e) => set({ ...filters, employeeRates: e.target.checked })}
+            checked={useSavedRates}
+            onChange={(e) =>
+              set({ ...filters, [name === agent ? 'subagentRates' : 'employeeRates']: e.target.checked })
+            }
           />
-          Use employee rates
+          {name === agent ? 'Use subagent rates from bonds' : 'Use employee rates'}
         </label>
       )}
     </>

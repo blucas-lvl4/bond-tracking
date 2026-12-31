@@ -9,11 +9,14 @@ import {
   LockKeyhole,
   Mail,
   Paperclip,
+  Pencil,
   Upload,
 } from 'lucide-react'
 import { EmailFiles, FilePreview, scanType, type LocalPreview } from './SampleFiles'
 import type { Bond, Context, DocumentMeta } from './types'
-import { accessHeaders, can } from './common'
+import { accessHeaders, can, date } from './common'
+import { SavedScanFilters, ScanDetails } from './ScanDetails'
+import { defaultScanFilters, demoScans, scanList, selectScans } from './scanFilters'
 
 const limit = 32 * 1024 * 1024
 async function readDocument(file: DocumentMeta) {
@@ -69,8 +72,7 @@ async function matchingType(file: File) {
 // Only records returned by the server populate the saved list.
 export function useStaffUploads(ctx: Context, bond: Bond) {
   const { data } = ctx
-  const enabled =
-    data.demo && !data.staging && (data.user.role === 'Staff' || !!data.access) && can(data, 'files.read')
+  const enabled = demoScans(data, bond) && can(data, 'files.read')
   const canUpload = enabled && can(data, 'files.upload')
   const picker = useRef<HTMLInputElement>(null)
   const sending = useRef(false)
@@ -161,12 +163,11 @@ export function StaffScans({
   const [email, setEmail] = useState(false)
   const [simulated, setSimulated] = useState(false)
   const [error, setError] = useState('')
+  const [editing, edit] = useState<DocumentMeta>()
+  const [filters, setFilters] = useState(defaultScanFilters)
   if (!queue.enabled) return null
-  const files = ctx.data.documents
-    .filter((d) => d.bondId === bond.id)
-    .sort((a, b) => b.at.localeCompare(a.at))
+  const { files, visible, selected, shown, hidden } = scanList(ctx.data.documents, bond.id, filters, checked)
   const received = saved.filter((id) => files.some((f) => f.id === id)).length
-  const selected = files.filter((file) => checked.includes(file.id))
   const emailLog = (action: string) => void ctx.log(action, selected.length + ' saved scans', bond.id)
 
   async function open(file: DocumentMeta) {
@@ -268,93 +269,155 @@ export function StaffScans({
         </p>
       )}
       {!!files.length && (
-        <div className="sf-list">
-          <div className="sf-row sf-summary">
-            <label>
-              <input
-                type="checkbox"
-                aria-label="Select all saved scans"
-                checked={selected.length === files.length}
-                onChange={(e) => {
-                  setChecked(e.target.checked ? files.map((f) => f.id) : [])
-                  setSimulated(false)
-                  void ctx.log(
-                    e.target.checked ? 'Selected all saved scans' : 'Cleared saved scan selection',
-                    'Scanned Files',
-                    bond.id,
-                  )
-                }}
-              />
-              {selected.length ? selected.length + ' selected' : 'Select saved scans'}
-            </label>
-            <button
-              type="button"
-              className="bs-link"
-              disabled={!selected.length}
-              onClick={() => {
-                setEmail(true)
-                emailLog('Prepared simulated scan email')
-              }}
-            >
-              <Mail size={14} /> Simulate email
-            </button>
-          </div>
-          {files.map((file) => (
-            <div className="sf-row" key={file.id} data-selected={checked.includes(file.id)}>
-              <input
-                type="checkbox"
-                aria-label={'Select saved scan ' + file.name}
-                checked={checked.includes(file.id)}
-                onChange={(e) => {
-                  setChecked(
-                    e.target.checked ? [...checked, file.id] : checked.filter((id) => id !== file.id),
-                  )
-                  setSimulated(false)
-                  void ctx.log(
-                    e.target.checked ? 'Selected saved scan' : 'Deselected saved scan',
-                    file.id,
-                    bond.id,
-                  )
-                }}
-              />
-              <button
-                className="sf-preview"
-                disabled={!!opening}
-                onClick={() => void open(file)}
-                aria-label={'Preview ' + file.name}
-              >
-                <span className="sf-saved-icon">
-                  {opening === file.id ? (
-                    <LoaderCircle aria-label="Opening" />
-                  ) : /\.pdf$/i.test(file.name) ? (
-                    <FileText />
-                  ) : (
-                    <FileImage />
-                  )}
-                </span>
-                <span>
-                  <strong>{file.name}</strong>
-                  <small>
-                    {file.size < 1048576
-                      ? Math.max(1, Math.round(file.size / 1024)) + ' KiB'
-                      : (file.size / 1048576).toFixed(1) + ' MiB'}{' '}
-                    · {file.author} ·{' '}
-                    {new Date(file.at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}
-                  </small>
-                </span>
-              </button>
+        <>
+          <SavedScanFilters
+            filters={filters}
+            setFilters={setFilters}
+            count={visible.length}
+            total={files.length}
+            log={(action) => void ctx.log(action, 'Scanned Files', bond.id)}
+          />
+          <div className="sf-list">
+            <div className="sf-row sf-summary">
+              <label>
+                <input
+                  type="checkbox"
+                  aria-label={
+                    visible.length === files.length ? 'Select all saved scans' : 'Select visible saved scans'
+                  }
+                  ref={(el) => {
+                    if (el) el.indeterminate = shown > 0 && shown < visible.length
+                  }}
+                  disabled={!visible.length}
+                  checked={!!visible.length && shown === visible.length}
+                  onChange={(e) => {
+                    setChecked(selectScans(checked, visible, e.target.checked))
+                    setSimulated(false)
+                    void ctx.log(
+                      e.target.checked ? 'Selected visible saved scans' : 'Deselected visible saved scans',
+                      visible.length + ' visible scans',
+                      bond.id,
+                    )
+                  }}
+                />
+                {selected.length
+                  ? selected.length + ' selected'
+                  : visible.length === files.length
+                    ? 'Select saved scans'
+                    : 'Select visible scans'}
+              </label>
+              {hidden > 0 && (
+                <div className="sd-hidden">
+                  <span role="status">{hidden} hidden by filters</span>
+                  <button
+                    type="button"
+                    className="bs-link"
+                    onClick={() => {
+                      setChecked(visible.filter((file) => checked.includes(file.id)).map((file) => file.id))
+                      setSimulated(false)
+                      void ctx.log('Cleared hidden scan selection', hidden + ' saved scans', bond.id)
+                    }}
+                  >
+                    Clear hidden
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
-                onClick={() => void downloadDocument(file, setError)}
-                className="icon-btn"
-                aria-label={'Download ' + file.name}
-                title="Download saved scan"
+                className="bs-link"
+                disabled={!selected.length}
+                onClick={() => {
+                  setEmail(true)
+                  emailLog('Prepared simulated scan email')
+                }}
               >
-                <Download />
+                <Mail size={14} /> Simulate email
               </button>
             </div>
-          ))}
-        </div>
+            {!visible.length && <div className="bs-empty">No matching scans.</div>}
+            {visible.map((file) => (
+              <div className="sf-row" key={file.id} data-selected={checked.includes(file.id)}>
+                <input
+                  type="checkbox"
+                  aria-label={'Select saved scan ' + file.name}
+                  checked={checked.includes(file.id)}
+                  onChange={(e) => {
+                    setChecked(
+                      e.target.checked ? [...checked, file.id] : checked.filter((id) => id !== file.id),
+                    )
+                    setSimulated(false)
+                    void ctx.log(
+                      e.target.checked ? 'Selected saved scan' : 'Deselected saved scan',
+                      file.id,
+                      bond.id,
+                    )
+                  }}
+                />
+                <button
+                  className="sf-preview"
+                  disabled={!!opening}
+                  onClick={() => void open(file)}
+                  aria-label={'Preview ' + file.name}
+                >
+                  <span className="sf-saved-icon">
+                    {opening === file.id ? (
+                      <LoaderCircle aria-label="Opening" />
+                    ) : /\.pdf$/i.test(file.name) ? (
+                      <FileText />
+                    ) : (
+                      <FileImage />
+                    )}
+                  </span>
+                  <span>
+                    <strong>{file.name}</strong>
+                    {file.caption && <small className="sd-caption">{file.caption}</small>}
+                    {(file.category || file.documentDate) && (
+                      <small className="sd-meta">
+                        {[file.category, file.documentDate && 'Document dated ' + date(file.documentDate)]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </small>
+                    )}
+                    <small>
+                      {file.size < 1048576
+                        ? Math.max(1, Math.round(file.size / 1024)) + ' KiB'
+                        : (file.size / 1048576).toFixed(1) + ' MiB'}{' '}
+                      · {file.author} ·{' '}
+                      {new Date(file.at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}
+                    </small>
+                  </span>
+                </button>
+                {queue.canUpload && (
+                  <button
+                    type="button"
+                    disabled={!!progress}
+                    onClick={() => {
+                      edit(file)
+                      void ctx.log('Opened scan details', file.id, bond.id)
+                    }}
+                    className="icon-btn"
+                    aria-label={'Edit scan details for ' + file.name}
+                    title="Edit scan details"
+                  >
+                    <Pencil />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void downloadDocument(file, setError)}
+                  className="icon-btn"
+                  aria-label={'Download ' + file.name}
+                  title="Download saved scan"
+                >
+                  <Download />
+                </button>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+      {editing && queue.canUpload && editing.bondId === bond.id && files.some((f) => f.id === editing.id) && (
+        <ScanDetails ctx={ctx} file={editing} close={() => edit(undefined)} />
       )}
       {email && !!selected.length && (
         <EmailFiles

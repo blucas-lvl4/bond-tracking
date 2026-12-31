@@ -1,4 +1,5 @@
 import { principalLabel } from './maintenanceData'
+import { invoicePartyId, preferredBatch } from './invoiceDefaults.mjs'
 import { delivery } from './partyDirectory'
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
@@ -26,12 +27,12 @@ import type { Bond, Context, Entry, Invoice, OfficePrint, Party } from './types'
 import { can, date, downloadCSV, iso } from './common'
 import { ledgerOptions } from './codeTables'
 import { InvoiceHeading, InvoiceInstructions, InvoicePreview } from './InvoiceSettings'
-import { QuickBooks } from './QuickBooks'
 import { InvoiceBatch } from './InvoiceBatch'
 import type { Mode } from './AccountingBatches'
 import { entryLabel } from './ledgerLabels'
 import './finance.css'
 
+const QuickBooks = lazy(async () => ({ default: (await import('./QuickBooks')).QuickBooks }))
 const AccountingBatches = lazy(async () => ({
   default: (await import('./AccountingBatches')).AccountingBatches,
 }))
@@ -81,14 +82,6 @@ export function useBooks({ data, office }: Context, bondId = '') {
     for (const invoice of data.invoices) {
       const bond = byId.get(invoice.bondId)
       if (!bond) continue
-      const ids: Record<string, string> = {
-        Principal: bond.principal,
-        Default: bond.principal,
-        Paralegal: bond.paralegal,
-        Attorney: bond.attorney,
-        Obligee: bond.obligee,
-        Subagent: bond.subagent,
-      }
       const entries = (grouped.get(invoice.id) || []).sort(byLatest)
       const balance = cents(invoice.amount) + sum(entries, signed)
       const daysLate = Math.max(0, (Date.parse(today) - Date.parse(invoice.due)) / 86400000)
@@ -97,7 +90,7 @@ export function useBooks({ data, office }: Context, bondId = '') {
         bond,
         principal: parties.get(bond.principal),
         principalLabel: principalLabel(data, bond),
-        recipient: parties.get(ids[bond.mailTo || 'Principal']),
+        recipient: parties.get(invoicePartyId(bond)),
         entries,
         balance,
         daysLate,
@@ -407,18 +400,27 @@ type EditProps = { ctx: Context; close: () => void; done: (id: string) => void }
 export function DraftForm({
   ctx,
   bonds,
-  existing,
+  existing: current,
   close,
   done,
 }: EditProps & { bonds: Bond[]; existing?: Invoice }) {
+  // Keep the version that populated the form even if the workspace refreshes.
+  const [existing] = useState(current)
+  const changed = existing && (existing.id !== current?.id || existing.updatedAt !== current?.updatedAt)
   const [query, setQuery] = useState('')
   const [bondId, setBondId] = useState(existing?.bondId || (bonds.length === 1 ? bonds[0].id : ''))
   const [busy, setBusy] = useState(false)
-  const parties = useMemo(() => new Map(ctx.data.parties.map((p) => [p.id, p.name])), [ctx.data.parties])
+  const parties = useMemo(() => new Map(ctx.data.parties.map((p) => [p.id, p])), [ctx.data.parties])
   const eligible = bonds.filter((b) => !b.flags.includes('No invoice') || existing?.bondId === b.id)
   const selected = eligible.find((b) => b.id === bondId)
+  const [batch, setBatch] = useState(existing?.batch || '')
+  const recipient =
+    selected && ctx.data.demo && !ctx.data.staging && !selected.legacy
+      ? parties.get(invoicePartyId(selected))
+      : undefined
+  const preferred = preferredBatch(recipient)
   const options = eligible.filter(
-    (b) => b === selected || includes(query, b.number, b.caseNumber, parties.get(b.principal)),
+    (b) => b === selected || includes(query, b.number, b.caseNumber, parties.get(b.principal)?.name),
   )
   const [issued, setIssued] = useState(existing?.issued || localDate())
   const [due, setDue] = useState(existing?.due || localDate(30))
@@ -428,10 +430,11 @@ export function DraftForm({
   }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
-    if (!selected || busy) return
+    if (!selected || busy || changed) return
     const form = new FormData(e.currentTarget)
     const invoice: Invoice = {
       id: existing?.id || '',
+      updatedAt: existing?.updatedAt,
       number: existing?.number || '',
       status: 'Draft',
       bondId,
@@ -467,7 +470,7 @@ export function DraftForm({
               <option value="">Choose a bond</option>
               {options.map((b) => (
                 <option key={b.id} value={b.id}>
-                  {b.number} · {parties.get(b.principal)} · {b.caseNumber}
+                  {b.number} · {parties.get(b.principal)?.name} · {b.caseNumber}
                 </option>
               ))}
             </select>
@@ -512,11 +515,20 @@ export function DraftForm({
           </label>
           <label className="field">
             Batch
-            <select name="batch" defaultValue={existing?.batch || batches[0]}>
+            <select
+              name="batch"
+              value={batch || preferred || batches[0]}
+              onChange={(e) => setBatch(e.target.value)}
+            >
               {[...new Set([...batches, existing?.batch])].filter(Boolean).map((b) => (
                 <option key={b}>{b}</option>
               ))}
             </select>
+            {preferred && (
+              <small>
+                {recipient?.name} prefers {preferred} billing.
+              </small>
+            )}
           </label>
           <label className="field fin-wide">
             Description
@@ -529,6 +541,11 @@ export function DraftForm({
           </label>
           <LedgerCodeField data={ctx.data} kind="Invoice" current={existing?.ledgerCode} />
           {selected && <InvoicePreview data={ctx.data} bond={selected} />}
+          {changed && (
+            <p role="alert" className="fin-wide">
+              This invoice changed. Reopen it to review the latest version.
+            </p>
+          )}
           <div className="muted fin-wide">
             Posting records a charge in the local ledger. No invoice will be emailed or synced to QuickBooks
             Online.
@@ -538,7 +555,7 @@ export function DraftForm({
           <button className="btn" type="button" onClick={cancel} disabled={busy}>
             Cancel
           </button>
-          <button className="btn primary" disabled={!selected || busy}>
+          <button className="btn primary" disabled={!selected || busy || changed}>
             Save draft
           </button>
         </footer>
@@ -1301,7 +1318,7 @@ function FinanceView(ctx: FinanceProps) {
         'Open the print dialog for ' + list.length + ' posted invoices? Each starts on a separate page.',
       )
     )
-      return
+      return false
     const target =
       list.length === 1
         ? list[0].invoice.number
@@ -1326,6 +1343,7 @@ function FinanceView(ctx: FinanceProps) {
       target,
       list.length === 1 ? list[0].bond.id : bondId,
     )
+    return true
   }
   const link = (bill: Bill) => (
     <button className="fin-link" onClick={() => detail(bill.invoice.id)}>
@@ -1390,18 +1408,20 @@ function FinanceView(ctx: FinanceProps) {
     )
   if (sample && quickBooks !== null)
     return (
-      <QuickBooks
-        key={ctx.office + '-' + ctx.data.user.id}
-        ctx={ctx}
-        bills={bills}
-        scope={scope}
-        initialId={quickBooks}
-        back={page}
-        close={() => {
-          setQuickBooks(null)
-          void log('Closed QuickBooks simulation', scope, bondId)
-        }}
-      />
+      <Suspense fallback={<p>Loading QuickBooks preview…</p>}>
+        <QuickBooks
+          key={ctx.office + '-' + ctx.data.user.id}
+          ctx={ctx}
+          bills={bills}
+          scope={scope}
+          initialId={quickBooks}
+          back={page}
+          close={() => {
+            setQuickBooks(null)
+            void log('Closed QuickBooks simulation', scope, bondId)
+          }}
+        />
+      </Suspense>
     )
   return (
     <div className="finance">

@@ -1,4 +1,6 @@
 import { archiveReference, referenceDetails } from './maintenance.mjs'
+import options from '../src/demo-options.json' with { type: 'json' }
+import { invoicePartyId, preferredBatch } from '../src/invoiceDefaults.mjs'
 import { activeBond, archiveBond, postWheel } from './bond-processing.mjs'
 import {
   activeParty,
@@ -120,6 +122,15 @@ function nextVersion(old) {
   return new Date(Math.max(Date.now(), (Date.parse(old?.updatedAt) || 0) + 1)).toISOString()
 }
 
+function invoiceBatch(store, bond, renewal = false) {
+  const fallback = renewal ? 'Monthly' : 'Daily'
+  if (!store.demo || store.staging || bond.legacy) return fallback
+  const recipient = invoicePartyId(bond)
+  if (!recipient) return fallback
+  const party = store.db.prepare("SELECT body FROM active_records WHERE kind='party' AND id=?").get(recipient)
+  return (party && preferredBatch(JSON.parse(party.body))) || fallback
+}
+
 function numberForInvoice(store) {
   let next = store.db.prepare("SELECT count(*) AS n FROM active_records WHERE kind='invoice'").get().n + 10001
   const used = store.db.prepare(
@@ -233,7 +244,7 @@ function record(store, user, kind, input, options = {}) {
     case 'note': {
       const bond = activeBond(store.read('bond', bondId))
       check(!old || old.bondId === bondId, 'Notes cannot move between bonds.')
-      if (old && input.expected !== undefined) {
+      if (old && ((store.demo && !store.staging) || input.expected !== undefined)) {
         const before = input.expected
         check(
           before &&
@@ -266,6 +277,18 @@ function record(store, user, kind, input, options = {}) {
       const bond = activeBond(store.read('bond', bondId))
       check(!old || old.status === 'Draft', 'Posted invoices are locked. Record an adjustment instead.', 409)
       check(!old || old.bondId === bondId, 'Invoices cannot move between bonds.')
+      if (store.demo && !store.staging) {
+        // An existing unversioned draft can be saved once before the version becomes mandatory.
+        check(
+          !old || input.updatedAt === old.updatedAt,
+          'This invoice changed since you opened it. Refresh and review the draft before saving or posting.',
+          409,
+        )
+        row.updatedAt = nextVersion(old)
+        if (input.batch === undefined) row.batch = old?.batch || invoiceBatch(store, bond)
+        if (demoConfig && (old?.termSnapshot || options.termSnapshot))
+          row.termSnapshot = old?.termSnapshot || options.termSnapshot
+      }
       check(!bond.flags.includes('No invoice'), 'Invoicing is disabled on this bond.')
       check(['Draft', 'Posted'].includes(row.status), 'Invalid invoice status.')
       check(
@@ -339,44 +362,71 @@ function lifecycle(store, user, action, input) {
         timeZone: process.env.BOND_TIME_ZONE || 'America/Los_Angeles',
       }).format(new Date())
     : bond.issued
+  // Capture the dates as known at issue or renewal. The previous anniversary
+  // starts the next term, even though the bond keeps its original effective date.
+  const termSnapshot = editableDemo(store, user)
+    ? {
+        id: randomUUID(),
+        kind: renewal ? 'Renewal' : 'Issue',
+        date: issued,
+        effective: (renewal ? old.anniversary : bond.effective) || '',
+        anniversary: bond.anniversary || '',
+        premium: bond.premium,
+      }
+    : undefined
   if (renewal) {
     store.save(
       user,
       'renewal',
       null,
       {
-        id: randomUUID(),
+        id: termSnapshot?.id ?? randomUUID(),
         bondId: bond.id,
         date: issued,
         premium: bond.premium,
-        ...(editableDemo(store, user) ? { previousPremium: old.premium } : {}),
+        ...(termSnapshot ? { previousPremium: old.premium, termSnapshot } : {}),
         anniversary: bond.anniversary,
       },
       'Recorded renewal',
       bond.number,
       bond.id,
     )
+  } else if (termSnapshot) {
+    // Keep issue history even on a no-invoice bond. Issue events do not
+    // belong in the renewal table used for renewal counts and reports.
+    store.audit(user, 'Recorded issue term', bond.number, {
+      entity: 'bond',
+      entityId: bond.id,
+      bondId: bond.id,
+      changes: { termSnapshot: [null, termSnapshot] },
+    })
   }
   if (!bond.flags.includes('No invoice')) {
     required(bond.premium, 'A positive premium')
-    record(store, user, 'invoice', {
-      bondId: bond.id,
-      amount: bond.premium,
-      status: 'Draft',
-      issued,
-      due: renewal ? old.anniversary || issued : issued,
-      description:
-        (store.demo && bond.description) ||
-        (renewal ? 'Renewal premium · ' : 'Initial premium · ') + bond.number,
-      batch: renewal ? 'Monthly' : 'Daily',
-      ...(editableDemo(store, user)
-        ? {
-            ledgerCode: readAdmin(store).codes.find(
-              (c) => c.id === (renewal ? 'ledger-2' : 'ledger-1') && c.active && c.category === 'Invoice',
-            )?.code,
-          }
-        : {}),
-    })
+    record(
+      store,
+      user,
+      'invoice',
+      {
+        bondId: bond.id,
+        amount: bond.premium,
+        status: 'Draft',
+        issued,
+        due: renewal ? old.anniversary || issued : issued,
+        description:
+          (store.demo && bond.description) ||
+          (renewal ? 'Renewal premium · ' : 'Initial premium · ') + bond.number,
+        batch: invoiceBatch(store, bond, renewal),
+        ...(editableDemo(store, user)
+          ? {
+              ledgerCode: readAdmin(store).codes.find(
+                (c) => c.id === (renewal ? 'ledger-2' : 'ledger-1') && c.active && c.category === 'Invoice',
+              )?.code,
+            }
+          : {}),
+      },
+      { termSnapshot },
+    )
   }
   return bond.id
 }
@@ -395,6 +445,43 @@ export function isScanPdf(bytes) {
 
 function requireWriter(user) {
   check(['Administrator', 'Staff'].includes(user.role), 'This account has read-only access.', 403)
+}
+
+// These descriptive fields live only in the encrypted database. The object
+// store binds the original file name, size, digest and IDs to the ciphertext.
+function labelScan(store, user, input) {
+  check(editableDemo(store, user), 'Scan details require the editable demo.', 403)
+  const old = store.read('document', input.id)
+  check(old.bondId === input.bondId, 'This scan belongs to another bond.', 409)
+  const bond = activeBond(store.read('bond', old.bondId))
+  check(!bond.legacy, 'Only sample files can be labeled.', 403)
+  check(
+    Object.keys(input).every((k) =>
+      ['id', 'bondId', 'updatedAt', 'caption', 'category', 'documentDate'].includes(k),
+    ),
+    'Only scan details can be edited.',
+  )
+  check((old.updatedAt || '') === input.updatedAt, 'Scan details changed. Refresh before continuing.', 409)
+  const caption = string(input.caption, 'caption', 180)
+  check(!/[\x00-\x1f\x7f]/.test(caption), 'Enter a single-line caption.')
+  const category = string(input.category, 'category', 50)
+  check(!category || options.scanCategories.includes(category), 'Choose a document category.')
+  const documentDate = string(input.documentDate, 'document date', 10)
+  date(documentDate, 'document', true)
+  const labels = { caption, category, documentDate }
+  check(
+    Object.entries(labels).some(([k, v]) => v !== (old[k] || '')),
+    'Change a scan detail before saving.',
+  )
+  return store.save(
+    user,
+    'document',
+    old,
+    { ...old, ...labels, updatedAt: nextVersion(old) },
+    'Updated scan details',
+    old.name,
+    old.bondId,
+  )
 }
 
 function documentTarget(store, input) {
@@ -501,6 +588,7 @@ export function perform(store, user, action, input) {
       return ''
     }
     requireWriter(user)
+    if (action === 'scanlabel') return labelScan(store, user, input)
     if (action === 'referencearchive') {
       check(editableDemo(store, user), 'This action requires the editable demo.', 403)
       return archiveReference(store, user, input, readAdmin(store), nextVersion)

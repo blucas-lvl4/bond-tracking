@@ -161,7 +161,8 @@ test('Staff work through a bond lifecycle with an isolated audit trail and no mi
   assert.equal(state.renewals.find(linked).anniversary, '2028-01-02')
   const note = state.notes.find((n) => n.id === noteId)
   assert.equal(note.author, staff.user.name)
-  await send('note', { ...note, pinned: true })
+  await send('note', { ...note, pinned: true }, 409)
+  await send('note', { ...note, expected: note, pinned: true })
   assert.deepEqual(
     state.invoices
       .filter(linked)

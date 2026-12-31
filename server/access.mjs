@@ -18,6 +18,7 @@ const rights = new Map(
     partymerge: 'parties.legal',
     note: 'notes.edit',
     document: 'files.upload',
+    scanlabel: 'files.upload',
     invoice: 'billing.invoice',
     entry: 'billing.ledger',
     receipts: 'billing.ledger',
@@ -389,6 +390,11 @@ export function grantAction(store, user, action, input) {
       bond(input.id)
       break
     case 'document':
+      bond(input.bondId)
+      break
+    case 'scanlabel':
+      requireGrant(a, 'files.read')
+      bond(store.read('document', input.id).bondId)
       bond(input.bondId)
       break
     case 'note':

@@ -218,7 +218,7 @@ test('server attributes note authors and file downloads and omits binary content
   })
   const note = data().notes[0]
   assert.equal(note.author, 'Avery Ellis')
-  await send('note', { ...note, pinned: true, tag: 'eWheel' })
+  await send('note', { ...note, expected: note, pinned: true, tag: 'eWheel' })
   assert.equal(data().notes[0].pinned, true)
   const base64 = Buffer.from('file content').toString('base64')
   await send('document', { bondId, name: '../test', base64 }, 400)

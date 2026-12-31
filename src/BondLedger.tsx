@@ -4,6 +4,7 @@ import { BookOpen, ChevronRight, Download, Mail, Printer, ReceiptText } from 'lu
 import type { Bond, Context } from './types'
 import { can, date, downloadCSV, iso } from './common'
 import { entryLabel } from './ledgerLabels'
+import { effectiveTerm } from './termHistory'
 import {
   detailCsv,
   ledgerCsv,
@@ -76,6 +77,11 @@ function Lines({
               <td>{date(day)}</td>
               <td>
                 <strong>{e ? entryLabel(e) : 'Invoice'}</strong> · {i.number}
+                {i.termSnapshot && (
+                  <small>
+                    {i.termSnapshot.kind} term · {effectiveTerm(i.termSnapshot)}
+                  </small>
+                )}
                 {e ? (
                   <>
                     <small>{[e.reference, e.paidBy].filter(Boolean).join(' · ') || i.description}</small>
@@ -157,7 +163,7 @@ function Outstanding({ data, inspect }: { data: OpenDetail; inspect?: (row: Deta
           <table className="bl-detail" aria-label="Outstanding invoice detail">
             <thead>
               <tr>
-                <th>Invoice / Due</th>
+                <th>Invoice / Due / Effective term</th>
                 <th>Charge</th>
                 <th>Receipts</th>
                 <th>Adj.</th>
@@ -183,6 +189,7 @@ function Outstanding({ data, inspect }: { data: OpenDetail; inspect?: (row: Deta
                       row.invoice.number
                     )}
                     <small>{date(row.invoice.due)}</small>
+                    <small>{effectiveTerm(row.invoice.termSnapshot)}</small>
                   </td>
                   <td>{usd(row.charge)}</td>
                   <td>{usd(row.receipts)}</td>
@@ -234,7 +241,9 @@ function PostedLedger({ ctx, b }: Props) {
   const invoices = [...new Set(selected.map((r) => r.invoice))]
   const all = selected.length === rows.length
   const summary = view === 'open'
-  const term = 'Current effective term · ' + date(b.effective) + ' – ' + date(b.anniversary)
+  const term = focus
+    ? 'Effective term · ' + effectiveTerm(focus.termSnapshot)
+    : 'Bond effective date · ' + date(b.effective) + ' · Current anniversary · ' + date(b.anniversary)
   const name = b.number || 'Case ' + b.caseNumber
   const principal = ctx.data.parties.find((p) => p.id === b.principal)
   const label = [
@@ -344,6 +353,9 @@ function PostedLedger({ ctx, b }: Props) {
         </button>
       </div>
       <small>{term}</small>
+      {!summary && !focus && rows.some((r) => !r.invoice.termSnapshot) && (
+        <small>Effective terms appear only for invoices with recorded dates.</small>
+      )}
       {summary ? (
         <>
           <Outstanding data={data} inspect={(row) => navigate('activity', row)} />

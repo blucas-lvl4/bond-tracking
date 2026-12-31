@@ -1,0 +1,64 @@
+.bn-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+.bn-filters .field {
+  min-width: 0;
+}
+.bn-filters .field > span {
+  position: relative;
+}
+.bn-filters .field svg {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.bn-filters .field input[type='search'] {
+  padding-left: 32px;
+  width: 100%;
+}
+.bn-match {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bn-revisions {
+  margin-top: 10px;
+  font-size: 13px;
+}
+.bn-revisions small {
+  display: block;
+  margin-top: 6px;
+}
+.bn-revisions ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.bn-revisions li {
+  border-top: 1px solid var(--line);
+  line-height: 1.5;
+  padding-top: 12px;
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+.bn-revisions li > div {
+  margin-top: 5px;
+}
+.bn-revisions li p {
+  margin: 2px 0 0;
+  font-size: 13px;
+}
+@media (max-width: 620px) {
+  .bn-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bn-filters .field:first-child {
+    grid-column: 1/-1;
+  }
+}

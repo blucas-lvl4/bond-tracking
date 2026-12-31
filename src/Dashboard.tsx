@@ -30,11 +30,12 @@ import {
   type Index,
 } from './common'
 import './dashboard.css'
+import { DeskTools } from './DeskTools'
 
 type Props = Context & {
   index: Index
   drill: (s: Segment) => void
-  navigate: (p: 'Renewals' | 'Audit log') => void
+  navigate: (p: 'Renewals' | 'Audit log' | 'Bonds') => void
 }
 const colors = ['#69abff', '#4ed9b7', '#ad99ff', '#ffb562']
 const sum = (bonds: Bond[], value: (b: Bond) => number) => bonds.reduce((a, b) => a + value(b), 0)
@@ -598,6 +599,7 @@ export function Dashboard(props: Props) {
   return (
     <div className="dashboard">
       <Metrics days={renewalWindow(data)} bonds={bonds} drill={drill} navigate={navigate} />
+      {data.demo && !data.staging && <DeskTools ctx={props} index={index} search={() => navigate('Bonds')} />}
       {data.staging && <ImportSummary bonds={bonds} drill={drill} />}
       <div className="dash-row">
         <Activity {...{ bonds, data, drill, log }} />

@@ -8,7 +8,6 @@ import {
   CalendarClock,
   ChartNoAxesCombined,
   Check,
-  ChevronRight,
   CircleAlert,
   CircleHelp,
   Database,
@@ -41,26 +40,27 @@ import {
   officeNames,
   previewId,
   setPreview,
-  date,
-  daysLeft,
   indexData,
   initials,
   renewal,
   renewalWindow,
   request,
-  type Index,
   type Segment,
 } from './common'
 import { Dashboard } from './Dashboard'
-import { AuditLog, Dialog, Directory, useLogFilter, type DirectoryResults } from './Directory'
+import { Finder } from './Finder'
+import type { Filters } from './demoSearch'
+import { AuditLog, Dialog, Directory, type DirectoryResults } from './Directory'
 import { Finance } from './Finance'
 import { ArchivedBonds } from './BondArchive'
 import { availableReports } from './reportCatalog'
-import { BondPanel } from './Records'
-import { SampleMigration } from './SampleMigration'
+import './records.css'
+import './bond-processing.css'
 import { Phone } from './Phone'
 
+const BondPanel = lazy(async () => ({ default: (await import('./Records')).BondPanel }))
 const Maintenance = lazy(async () => ({ default: (await import('./Maintenance')).Maintenance }))
+const SampleMigration = lazy(async () => ({ default: (await import('./SampleMigration')).SampleMigration }))
 const Parties = lazy(async () => ({ default: (await import('./Parties')).Parties }))
 const Imports = lazy(async () => ({ default: (await import('./Imports')).Imports }))
 const Reports = lazy(async () => ({ default: (await import('./Reports')).Reports }))
@@ -123,124 +123,6 @@ function switchProfile(id: string) {
   history.replaceState(null, '', id ? '#overview' : '#administration')
   location.reload()
 }
-function Finder({
-  data,
-  openBond,
-  log,
-  index,
-  close,
-  alerts,
-  office,
-  all,
-}: {
-  data: Data
-  openBond: Context['openBond']
-  log: Log
-  index: Index
-  close: () => void
-  alerts: boolean
-  office: string
-  all: (q: string) => void
-}) {
-  const [q, query] = useState(''),
-    [pos, choose] = useState(0)
-  useLogFilter(log, 'Quick search', q)
-  const text = q.toLowerCase().trim()
-  const matches = alerts
-    ? data.bonds
-        .filter((b) => renewal(b, renewalWindow(data)) && (!office || office === b.office))
-        .sort((a, b) => a.anniversary.localeCompare(b.anniversary))
-    : data.bonds
-        .filter((b) => text.split(/\s+/).every((t) => index.keywords.get(b.id)?.includes(t)))
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  const results = matches.slice(0, 8)
-  function open(id: string) {
-    close()
-    openBond(id)
-  }
-  return (
-    <Dialog title={alerts ? 'Renewal alerts' : 'Quick search'} close={close}>
-      <div className="dialog-body finder">
-        {!alerts && (
-          <label className="search-box">
-            <Search />
-            <input
-              autoFocus
-              type="search"
-              value={q}
-              placeholder={[
-                'Search by bond',
-                'party',
-                'case',
-                can(data, 'billing.read') && 'invoice',
-                can(data, 'files.read') && 'filename',
-              ]
-                .filter(Boolean)
-                .join(', ')}
-              onChange={(e) => {
-                query(e.target.value)
-                choose(0)
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowDown') {
-                  e.preventDefault()
-                  choose(Math.min(results.length - 1, pos + 1))
-                }
-                if (e.key === 'ArrowUp') {
-                  e.preventDefault()
-                  choose(Math.max(0, pos - 1))
-                }
-                if (e.key === 'Enter' && results[pos]) open(results[pos].id)
-              }}
-            />
-          </label>
-        )}
-        <p className="muted">
-          {alerts
-            ? matches.length + ' renewals due within ' + renewalWindow(data) + ' days, including overdue'
-            : text
-              ? matches.length + (matches.length === 1 ? ' matching bond' : ' matching bonds')
-              : 'Recently updated bonds'}
-        </p>
-        {results.map((b, i) => (
-          <button
-            key={b.id}
-            className={'result ' + (!alerts && pos === i ? 'selected' : '')}
-            onClick={() => open(b.id)}
-          >
-            <span className={'initials tone-' + (i % 4)}>
-              <FileBadge size={17} />
-            </span>
-            <span>
-              {index.parties.get(b.principal)?.name}
-              <small>
-                {b.number || b.caseNumber} · {b.type} · {b.office}
-              </small>
-            </span>
-            {alerts && (
-              <span className={daysLeft(b.anniversary) < 0 ? 'danger' : 'soon'}>
-                {date(b.anniversary, false)}
-              </span>
-            )}
-            <ChevronRight size={15} />
-          </button>
-        ))}
-        {matches.length > 0 && (
-          <button
-            className="text-link"
-            onClick={() => {
-              close()
-              all(text)
-            }}
-          >
-            {alerts ? 'View all renewals' : 'View all results'} <ChevronRight size={15} />
-          </button>
-        )}
-      </div>
-    </Dialog>
-  )
-}
-
 function App() {
   const [data, setData] = useState<Data>(),
     [requestedPage, setPage] = useState<Page>(current),
@@ -251,6 +133,8 @@ function App() {
   const [bond, setBond] = useState(''),
     [invoiceId, selectBilling] = useState(''),
     [segment, filter] = useState<Segment>()
+  const [searchRequest, find] = useState<{ id: number; criteria: Filters }>()
+  const searchId = useRef(0)
   const [dialog, show] = useState(''),
     [light, theme] = useState(() => localStorage.getItem('bond-theme') === 'light')
   const [collapsed, collapse] = useState(false),
@@ -334,6 +218,7 @@ function App() {
       setPage(current())
       selectBilling('')
       filter(undefined)
+      find(undefined)
       show('')
       toggleMenu(false)
       window.scrollTo(0, 0)
@@ -382,6 +267,7 @@ function App() {
     setPage(p)
     selectBilling('')
     filter(s)
+    find(undefined)
     toggleMenu(false)
     show('')
     window.scrollTo(0, 0)
@@ -418,19 +304,21 @@ function App() {
   const browseResults = data.demo && !data.staging && (page === 'Bonds' || page === 'Renewals')
   const renderBond = (results?: DirectoryResults) =>
     bond && (
-      <BondPanel
-        {...ctx}
-        key={bond}
-        id={bond}
-        results={results}
-        close={() => setBond('')}
-        billing={(id, receipt) => {
-          setBond('')
-          navigate(receipt ? 'Accounting' : 'Invoices')
-          changeOffice('')
-          selectBilling(id)
-        }}
-      />
+      <Suspense fallback={<p role="status">Opening bond…</p>}>
+        <BondPanel
+          {...ctx}
+          key={bond}
+          id={bond}
+          results={results}
+          close={() => setBond('')}
+          billing={(id, receipt) => {
+            setBond('')
+            navigate(receipt ? 'Accounting' : 'Invoices')
+            changeOffice('')
+            selectBilling(id)
+          }}
+        />
+      </Suspense>
     )
   const renewals = data.bonds.filter(
     (b) => (!office || b.office === office) && renewal(b, renewalWindow(data)),
@@ -561,7 +449,7 @@ function App() {
                 Staging
               </span>
             ) : (
-              <Phone {...ctx} busy={!!bond || !!dialog} />
+              <Phone {...ctx} busy={!!bond || !!dialog} openBondId={bond} />
             )}
             <span className="divider" />
             <button
@@ -637,7 +525,9 @@ function App() {
             </Suspense>
           )}
           {page === 'Migration progress' && hostedDemo && (
-            <SampleMigration {...ctx} index={index} key={office} />
+            <Suspense fallback={<p>Loading migration progress…</p>}>
+              <SampleMigration {...ctx} index={index} key={office} />
+            </Suspense>
           )}
           {page === 'Overview' && (
             <>
@@ -669,7 +559,8 @@ function App() {
           {page === 'Bonds' && <ArchivedBonds key={office} {...ctx} />}
           {(page === 'Bonds' || page === 'Renewals') && (
             <Directory
-              key={page + (segment?.label || '')}
+              key={page + (segment?.label || '') + (searchRequest?.id ?? '')}
+              initialFilters={searchRequest?.criteria}
               {...ctx}
               index={index}
               renewals={page === 'Renewals'}
@@ -713,19 +604,12 @@ function App() {
           alerts={dialog === 'alerts'}
           close={() => show('')}
           index={index}
-          all={(q) => {
+          all={({ office: target = '', ...criteria }) => {
             if (dialog === 'alerts') navigate('Renewals')
             else {
-              changeOffice('')
-              navigate(
-                'Bonds',
-                q
-                  ? {
-                      label: 'Search · ' + q,
-                      test: (b) => q.split(/\s+/).every((s) => index.keywords.get(b.id)?.includes(s)),
-                    }
-                  : undefined,
-              )
+              if (office !== target) changeOffice(target)
+              navigate('Bonds')
+              find({ id: ++searchId.current, criteria })
             }
           }}
         />
@@ -747,7 +631,9 @@ function App() {
             <h3>Find a record</h3>
             <p>
               Press ⌘ K or Ctrl K to search across offices. Use the arrow keys and Enter to open a bond.
-              Select a chart bar to see its records.
+              {data.demo && !data.staging
+                ? 'Use Filters to narrow matches. Find opens the filtered list and Display all clears the filters.'
+                : 'Select a chart bar to see its records.'}
             </p>
             {can(data, 'bonds.edit') && can(data, 'bonds.issue') && can(data, 'bonds.renew') && (
               <>

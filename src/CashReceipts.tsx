@@ -4,6 +4,7 @@ import type { Bill } from './Finance'
 import type { Context } from './types'
 import { can, date, iso } from './common'
 import { ledgerOptions } from './codeTables'
+import { effectiveTerm } from './termHistory'
 import {
   dollars,
   findInvoices,
@@ -339,6 +340,9 @@ function ReceiptEntry({ ctx, posted, initialId, close }: Props) {
                         <small>
                           {[b.principal?.name, b.bond.office, b.bond.caseNumber].filter(Boolean).join(' · ')}
                         </small>
+                        {b.invoice.termSnapshot && (
+                          <small>Effective term · {effectiveTerm(b.invoice.termSnapshot)}</small>
+                        )}
                       </span>
                       <span>
                         {usd(b.balance)}
@@ -479,7 +483,7 @@ function ReceiptEntry({ ctx, posted, initialId, close }: Props) {
               <thead>
                 <tr>
                   <th>Invoice / Bond</th>
-                  <th>Due / Bond term</th>
+                  <th>Due / Effective term</th>
                   <th className="fin-money">Outstanding</th>
                   <th className="fin-money">Amount to apply</th>
                   <th className="fin-money">New balance</th>
@@ -500,11 +504,9 @@ function ReceiptEntry({ ctx, posted, initialId, close }: Props) {
                           </small>
                           {flag && <small className="cash-note">Check short pay</small>}
                         </td>
-                        <td data-caption="Due / Bond term">
+                        <td data-caption="Due / Effective term">
                           {date(b.invoice.due)}
-                          <small>
-                            {date(b.bond.effective)} – {date(b.bond.anniversary)}
-                          </small>
+                          <small>{effectiveTerm(b.invoice.termSnapshot)}</small>
                         </td>
                         <td data-caption="Outstanding" className="fin-money">
                           {usd(b.balance)}
